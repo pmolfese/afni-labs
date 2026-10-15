@@ -46,6 +46,12 @@
 //! types, so the same code can run in a viewer, a CLI, or a test, and a GPU
 //! path can share its semantics.
 //!
+//! Developers coming from AFNI/SUMA C can use the
+//! [AFNI/SUMA C API crosswalk](https://github.com/pmolfese/afni-core/blob/main/docs/AFNI_C_API_CROSSWALK.md)
+//! as a reverse index from `THD_*`, `SUMA_*`, programs, and source subsystems
+//! to this crate's API. Behavioral differences are kept separately in
+//! [`docs/DIFFERENCES_FROM_AFNI.md`](https://github.com/pmolfese/afni-core/blob/main/docs/DIFFERENCES_FROM_AFNI.md).
+//!
 //! # Where this crate sits
 //!
 //! ```text
@@ -66,6 +72,7 @@
 //! | Module | Purpose | Roadmap phase |
 //! |--------|---------|---------------|
 //! | [`affine`] | Static and per-volume spatial affine transformations | 12 |
+//! | [`automask`] | AFNI-compatible clip estimation and 2D/3D automasking | 7 |
 //! | [`error`] | The crate-wide [`Error`] and [`Result`] | 0 |
 //! | [`numeric`] | `f32`/`f64` rules, checked indices, NaN/Inf policy | 0 |
 //! | [`domain`] | Surface node sets and volume voxel grids | 1 |
@@ -80,10 +87,12 @@
 //! | [`afni_colors`] | AFNI's built-in color scales, exactly | 4 |
 //! | [`suma_colormaps`] | SUMA's standard named color maps, exactly | 4 |
 //! | [`composite`] | Alpha compositing (straight alpha) of underlay and overlay planes | 5 |
+//! | [`correlation`] | Pearson, rank correlations, covariance, and slice distances | 9 |
 //! | [`overlay`] | Overlay evaluation: colors, pass mask, diagnostics | 5 |
 //! | [`volume_cluster`] | Voxel connectivity (NN1/2/3) and clustering of a volume | 7 |
 //! | [`cluster`] | Connected-cluster labeling on a surface (SurfClust-compatible) | 6 |
 //! | [`signal`] | Detrending, power spectra, and FFT bandpass with orts (`THD_bandpass_vectors`) | 9 |
+//! | [`slice_timing`] | AFNI-compatible `3dTshift` slice-time correction modes | 9 |
 //! | [`timeseries`] | Row-oriented views of column-major time-series datasets | 11 |
 //! | [`instacorr`] | Seed correlation: cleaned series, ROI seeds, correlation statistic | 9 |
 //! | [`graph`] | Networks: nodes, matrix/triangle/sparse edge layouts, measures | 10 |
@@ -155,11 +164,13 @@
 
 pub mod affine;
 pub mod afni_colors;
+pub mod automask;
 pub mod calc;
 pub mod cluster;
 pub mod color;
 pub mod column;
 pub mod composite;
+pub mod correlation;
 pub mod curve;
 pub mod dataset;
 pub mod design;
@@ -180,6 +191,7 @@ pub mod roi;
 pub mod roi_edit;
 pub mod roi_ops;
 pub mod signal;
+pub mod slice_timing;
 pub mod special;
 pub mod stat;
 pub mod stats;

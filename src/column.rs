@@ -411,6 +411,35 @@ impl DataColumn {
     pub fn stat(&self) -> Option<&StatSpec> {
         self.stat.as_ref()
     }
+
+    /// Convert a tail probability to this column's statistic threshold.
+    ///
+    /// This is the file-neutral equivalent of `THD_volume_pval_to_thresh`.
+    /// Rust uses an explicit [`Tail`](crate::stats::Tail) instead of AFNI's
+    /// `as_1_sided` flag and returns an error when the column has no statistic.
+    pub fn statistic_threshold(&self, p: f64, tail: crate::stats::Tail) -> Result<f64> {
+        let stat = self.stat.as_ref().ok_or_else(|| Error::InvalidParameter {
+            name: "column statistic".into(),
+            reason: format!("column '{}' has no statistic metadata", self.label),
+        })?;
+        crate::stats::critical_value(stat, p, tail)
+    }
+
+    /// Convert a threshold in this column's statistic to its tail probability.
+    ///
+    /// This is the file-neutral equivalent of `THD_volume_thresh_to_pval` with
+    /// explicit tail semantics.
+    pub fn statistic_p_value(
+        &self,
+        threshold: f64,
+        tail: crate::stats::Tail,
+    ) -> Result<crate::stats::Probability> {
+        let stat = self.stat.as_ref().ok_or_else(|| Error::InvalidParameter {
+            name: "column statistic".into(),
+            reason: format!("column '{}' has no statistic metadata", self.label),
+        })?;
+        crate::stats::p_value(stat, threshold, tail)
+    }
     /// The FDR curve, if any.
     pub fn fdr_curve(&self) -> Option<&ThresholdCurve> {
         self.fdr_curve.as_ref()
@@ -669,6 +698,25 @@ mod tests {
             ThresholdCurve::new(-3.0, 1.0, vec![1.0, 0.5, 0.1, 0.0]).unwrap(),
         ));
         assert_eq!(mdf.missed_detection_fraction(1.0).unwrap().unwrap(), 0.0);
+    }
+
+    #[test]
+    fn statistic_threshold_and_probability_use_column_metadata() {
+        let column = col(ColumnData::Float64(vec![0.0, 1.0])).with_stat(Some(StatSpec::new(
+            crate::stat::StatKind::Ttest,
+            &[20.0],
+            0.0,
+        )));
+        let threshold = column
+            .statistic_threshold(0.05, crate::stats::Tail::TwoSided)
+            .unwrap();
+        let probability = column
+            .statistic_p_value(threshold, crate::stats::Tail::TwoSided)
+            .unwrap();
+        assert!((probability.p() - 0.05).abs() < 1e-12);
+        assert!(col(ColumnData::Float64(vec![0.0]))
+            .statistic_threshold(0.05, crate::stats::Tail::Upper)
+            .is_err());
     }
 
     #[test]

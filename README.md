@@ -16,6 +16,15 @@ tests compare against AFNI's own output; where it deliberately differs, the
 difference is written down (see the discovery log in
 [`afni-core_ROADMAP.md`](afni-core_ROADMAP.md)).
 
+If you know the AFNI/SUMA C names, use the
+[`afni-core` to AFNI/SUMA C API crosswalk](docs/AFNI_C_API_CROSSWALK.md) as a
+reverse index from `THD_*`, `SUMA_*`, programs, and source subsystems to Rust.
+Behavioral differences remain in
+[`docs/DIFFERENCES_FROM_AFNI.md`](docs/DIFFERENCES_FROM_AFNI.md).
+The broader source audit is in
+[`docs/THD_LIBRARY_COVERAGE.md`](docs/THD_LIBRARY_COVERAGE.md), with a generated
+function-level inventory beside it.
+
 ## Status
 
 | Phase | What | State |
@@ -50,8 +59,10 @@ AFNI/SUMA, and why, is listed in
 | `src/curve.rs`, `src/fdr.rs` | Validated FDR/MDF curves with AFNI's interpolation; q-values, curve construction |
 | `src/threshold.rs`, `src/overlay.rs`, `src/composite.rs` | Thresholds (exact boundaries, AFNI/SUMA fades, matched-p transfer); data + display spec to colors and a pass mask; alpha compositing |
 | `src/volume_cluster.rs` | NN1/2/3 voxel connectivity, thresholds, size limits, ranked clusters with peak, centroid and bounding box (world coordinates through the affine) |
+| `src/automask.rs` | AFNI-compatible clip-level estimation, frame combination, 2D/3D automasking, largest-component filtering, peeling, and gap filling |
 | `src/graph.rs`, `src/tract.rs` | Validated networks (full / triangular / sparse edge layouts, measures, ranges, thresholds) and tracts (length, tangents, bounds, selection) |
-| `src/signal.rs`, `src/instacorr.rs` | Detrend, Legendre regressors, orts, L2 normalize, explicit power spectra, FFT bandpass (no dependency); SUMA-style seed correlation returning `Correl(samples, 1, removed_dof)` |
+| `src/signal.rs`, `src/correlation.rs`, `src/instacorr.rs` | Polynomial/Fourier regressors, least-squares and robust L1 detrending, nine-point despiking, orts, spectra and FFT bandpass; standalone product-moment/rank correlations and distances; SUMA-style seed correlation returning `Correl(samples, 1, removed_dof)` |
+| `src/slice_timing.rs` | AFNI-compatible Fourier, polynomial, and weighted-sinc slice-time correction for frame arrays and dense volume datasets |
 | `src/timeseries.rs` | Allocation-free row/time-series views over column-major datasets, including reusable work buffers and sparse sample lookup |
 | `src/mask.rs` | Domain-sized sample masks, numeric membership rules, sparse row mapping, and checked boolean composition |
 | `src/processing.rs` | Mask-aware multi-column voxel/node mapping, time-series reduction, and same-length time-series transformation |

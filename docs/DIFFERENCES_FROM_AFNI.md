@@ -171,6 +171,8 @@ arithmetic (named in the test). Set `AFNI_CORE_LIVE=1` to re-run the live ones.
 | P-9 | DEVIATION | A row with no variance is left unscaled (`THD_normalize` skips squared length <= 1e-20), giving ~0. | Marked invalid, `NaN`. A non-finite row is zeroed before filtering and is `NaN` (two series share one FFT, so a NaN would otherwise leak). | Degenerate rows only. | — |
 | P-10 | ADDED | AFNI attaches the statistic downstream. | Output carries `Correl(samples, 1, removed_dof)`. | — | — |
 | P-11 | NOT PORTED | Volume-side `THD_instacorr` (blur, despike, `qdet = polort`, global orts); methods other than Pearson; Fisher-z. | Not implemented. | — | — |
+| P-12 | COPIED | `THD_dataset_tshift` linearly detrends, interpolates, clips, and restores the trend in `f32`. Public `3dTshift` modes are Fourier, linear, cubic, quintic, heptic, weighted-sinc 5, and weighted-sinc 9. | The workflow is implemented in `f64`, with explicit reference/ignore values and an interpolation enum. Experimental nearest-neighbor and two-step kernels from `thd_shift2.c` are intentionally not exposed because `3dTshift` does not expose them. | Every public mode agrees with live AFNI within 2e-5; the Fourier test also covers explicit reference/ignore. | — |
+| P-13 | COPIED | `THD_generic_detrend_L1` builds Legendre polynomial references and calls the unconstrained `cl1_solve` Barrodale–Roberts simplex in `f32`. | Same pivot order, `1e-4` tolerance, `11*n` iteration cap, polynomial basis, and extra-ort ordering. Rust rejects invalid/non-finite inputs atomically and returns fit diagnostics. | Seven AFNI-generated cases through fifth-order polynomials and multiple orts agree within 2e-5. | — |
 
 ## 10. Graphs and tracts (`graph.rs`, `tract.rs`, and `afni-io`)
 

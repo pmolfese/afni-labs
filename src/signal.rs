@@ -11,8 +11,10 @@
 // The generic signal operations behind AFNI's resting-state correlation tools,
 // with no knowledge of surfaces, seeds or files:
 //
-// * removing a mean, linear or quadratic trend (`Detrend`),
-// * Legendre polynomial regressors (`legendre_basis`, AFNI's `THD_build_polyref`),
+// * least-squares and robust L1 detrending (`Detrend` and `detrend_l1`),
+// * polynomial and Fourier nuisance regressors (`legendre_basis` and
+//   `trigonometric_basis`, AFNI's `THD_build_polyref`/`THD_build_trigref`),
+// * nine-point local median/MAD despiking (`despike9`),
 // * projecting regressors ("orts") out of a series (`OrtProjector`),
 // * L2 normalization (`normalize_l2`, AFNI's `THD_normalize`),
 // * an FFT bandpass with orts, exactly as `THD_bandpass_vectors` does it
@@ -44,10 +46,11 @@
 //   with the same 1e-8 cutoff; the two agree for any sensible set of regressors.
 // ---------------------------------------------------------------------------
 
-//! Generic signal operations: detrending, orts, power spectra, and FFT bandpass.
+//! Generic signal operations: nuisance bases, detrending, despiking, spectra,
+//! and FFT bandpass.
 
 use crate::error::{Error, Result};
-use crate::numeric::{ensure_finite, NonFinitePolicy};
+use crate::numeric::{ensure_finite, narrow_to_f32, NonFinitePolicy};
 
 /// AFNI's `ICOR_MAX_FTOP`: a top frequency at or above this means "no upper limit"
 /// (a high-pass filter).
@@ -99,6 +102,60 @@ pub fn legendre_basis(count: usize, len: usize) -> Result<Vec<Vec<f64>>> {
         .collect())
 }
 
+/// AFNI's polynomial-plus-Fourier nuisance basis (`THD_build_trigref`).
+///
+/// The first three rows are a constant, a centered linear term, and its
+/// square. They are followed by sine/cosine pairs for frequencies
+/// `1..=harmonics`, for a total of `2 * harmonics + 3` rows. As in AFNI, the
+/// basis is rejected unless there are more samples than regressors.
+pub fn trigonometric_basis(harmonics: usize, len: usize) -> Result<Vec<Vec<f64>>> {
+    let count = harmonics
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(3))
+        .ok_or_else(|| Error::InvalidParameter {
+            name: "trigonometric basis order".into(),
+            reason: format!("{harmonics} is too large"),
+        })?;
+    if len <= count {
+        return Err(Error::InvalidParameter {
+            name: "trigonometric basis".into(),
+            reason: format!("{count} regressors need more than {count} samples, got {len}"),
+        });
+    }
+
+    let midpoint = 0.5 * (len as f64 - 1.0);
+    let linear_scale = 2.0 / len as f64;
+    let mut basis = Vec::with_capacity(count);
+    basis.push(vec![1.0; len]);
+    basis.push(
+        (0..len)
+            .map(|sample| (sample as f64 - midpoint) * linear_scale)
+            .collect(),
+    );
+    basis.push(
+        (0..len)
+            .map(|sample| {
+                let centered = sample as f64 - midpoint;
+                centered * centered * linear_scale * linear_scale
+            })
+            .collect(),
+    );
+    for harmonic in 1..=harmonics {
+        let frequency = 2.0 * std::f64::consts::PI * harmonic as f64 / len as f64;
+        basis.push(
+            (0..len)
+                .map(|sample| (frequency * sample as f64).sin())
+                .collect(),
+        );
+        basis.push(
+            (0..len)
+                .map(|sample| (frequency * sample as f64).cos())
+                .collect(),
+        );
+    }
+    Ok(basis)
+}
+
 /// What trend to remove before filtering (AFNI's `qdet`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Detrend {
@@ -111,6 +168,8 @@ pub enum Detrend {
     /// Subtract the least-squares quadratic.
     #[default]
     Quadratic,
+    /// Subtract the least-squares cubic (`THD_cubic_detrend`).
+    Cubic,
 }
 
 impl Detrend {
@@ -121,6 +180,7 @@ impl Detrend {
             Self::Mean => Some(0),
             Self::Linear => Some(1),
             Self::Quadratic => Some(2),
+            Self::Cubic => Some(3),
         }
     }
 
@@ -132,11 +192,13 @@ impl Detrend {
             Self::Mean => 2,
             Self::Linear => 3,
             Self::Quadratic => 4,
+            Self::Cubic => 5,
         }
     }
 
     /// Remove the trend from `values` in place, as AFNI's `THD_const_detrend`,
-    /// `THD_linear_detrend` and `THD_quadratic_detrend` do (a least-squares
+    /// `THD_linear_detrend`, `THD_quadratic_detrend`, and
+    /// `THD_cubic_detrend` do (a least-squares
     /// polynomial fit in the sample index). Series shorter than the minimum are
     /// left untouched, like AFNI.
     pub fn apply(self, values: &mut [f64]) {
@@ -152,6 +214,409 @@ impl Detrend {
         );
         project_out(values, &basis);
     }
+}
+
+/// Diagnostics from [`detrend_l1`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct L1DetrendReport {
+    /// Coefficients for polynomial terms first, followed by the supplied orts.
+    pub coefficients: Vec<f64>,
+    /// Minimum sum of absolute residuals reported by AFNI's L1 solver.
+    pub absolute_error: f64,
+    /// Number of simplex pivots used by the fit.
+    pub iterations: usize,
+}
+
+fn checked_f32(name: &str, value: f64) -> Result<f32> {
+    ensure_finite(name, value)?;
+    let narrowed = narrow_to_f32(value);
+    if narrowed.is_finite() {
+        Ok(narrowed)
+    } else {
+        Err(Error::InvalidParameter {
+            name: name.into(),
+            reason: format!("{value} is outside the finite f32 range used by AFNI"),
+        })
+    }
+}
+
+fn cl1_unconstrained(data: &[f32], references: &[Vec<f32>]) -> Result<(Vec<f32>, f32, usize)> {
+    let k = data.len();
+    let n = references.len();
+    let n1 = n + 1;
+    let n2 = n + 2;
+    let klm1 = k + 1;
+    let klm2 = k + 2;
+    let rows = k + 3;
+    let cols = n + 3;
+    let at = |row: usize, column: usize| column * rows + row;
+    let mut q = vec![0.0_f32; rows * cols];
+
+    for (column, reference) in references.iter().enumerate() {
+        for (row, &value) in reference.iter().enumerate() {
+            q[at(row + 1, column + 1)] = value;
+        }
+    }
+    for (row, &value) in data.iter().enumerate() {
+        q[at(row + 1, n1)] = value;
+    }
+    for column in 1..=n {
+        q[at(klm2, column)] = column as f32;
+    }
+    for row in 1..=k {
+        q[at(row, n2)] = (n + row) as f32;
+        if q[at(row, n1)] < 0.0 {
+            for column in 1..=n2 {
+                q[at(row, column)] = -q[at(row, column)];
+            }
+        }
+    }
+
+    // This is the unconstrained K-by-N specialization of AFNI's cl1_fort,
+    // retaining its f32 arithmetic, pivot order, tolerance, and iteration cap.
+    let tolerance = 0.0001_f32;
+    let maximum_iterations = 11 * k;
+    let mut iterations = 0;
+    let mut force_model_columns = true;
+
+    for column in 1..=n1 {
+        let mut sum = 0.0_f64;
+        for row in 1..=k {
+            let label = q[at(row, n2)] as isize;
+            let cost = if label.unsigned_abs() > n { 1.0 } else { 0.0 };
+            sum += f64::from(q[at(row, column)]) * cost;
+        }
+        q[at(klm1, column)] = sum as f32;
+    }
+
+    loop {
+        let mut largest = 0.0_f32;
+        let mut entering = None;
+        for column in 1..=n {
+            let marginal = q[at(klm1, column)];
+            let signed_label = q[at(klm2, column)] as isize;
+            let label = signed_label.unsigned_abs();
+            let two_sided_cost = if label > n { 2.0 } else { 0.0 };
+            let (positive, negative) = if signed_label > 0 {
+                (marginal, -marginal - two_sided_cost)
+            } else {
+                (-marginal - two_sided_cost, marginal)
+            };
+            if !(force_model_columns && label > n) {
+                if positive > largest {
+                    largest = positive;
+                    entering = Some(column);
+                }
+                if negative > largest {
+                    largest = negative;
+                    entering = Some(column);
+                }
+            }
+        }
+
+        if largest <= tolerance {
+            if force_model_columns {
+                force_model_columns = false;
+                continue;
+            }
+            break;
+        }
+        let entering = entering.expect("a positive marginal cost selected a column");
+        if q[at(klm1, entering)] != largest {
+            for row in 1..=klm2 {
+                q[at(row, entering)] = -q[at(row, entering)];
+            }
+            q[at(klm1, entering)] = largest;
+        }
+
+        let mut candidates: Vec<(f32, usize)> = (1..=k)
+            .filter_map(|row| {
+                let value = q[at(row, entering)];
+                (value > tolerance).then(|| (q[at(row, n1)] / value, row))
+            })
+            .collect();
+        let (leaving, pivot) = loop {
+            if candidates.is_empty() {
+                return Err(Error::NoSolution(
+                    "AFNI L1 regression terminated because no stable pivot remained".into(),
+                ));
+            }
+            let mut selected = 0;
+            for index in 1..candidates.len() {
+                if candidates[index].0 < candidates[selected].0 {
+                    selected = index;
+                }
+            }
+            let (_, row) = candidates.swap_remove(selected);
+            let pivot = q[at(row, entering)];
+            let label = (q[at(row, n2)] as isize).unsigned_abs();
+            let two_sided_cost = if label > n { 2.0 } else { 0.0 };
+            if q[at(klm1, entering)] - pivot * two_sided_cost <= tolerance {
+                break (row, pivot);
+            }
+            for column in 1..=n1 {
+                let value = q[at(row, column)];
+                q[at(klm1, column)] -= value * two_sided_cost;
+                q[at(row, column)] = -value;
+            }
+            q[at(row, n2)] = -q[at(row, n2)];
+        };
+
+        if iterations >= maximum_iterations {
+            return Err(Error::NoSolution(format!(
+                "AFNI L1 regression exceeded its {maximum_iterations}-pivot limit"
+            )));
+        }
+        iterations += 1;
+        for column in 1..=n1 {
+            if column != entering {
+                q[at(leaving, column)] /= pivot;
+            }
+        }
+        for column in 1..=n1 {
+            if column == entering {
+                continue;
+            }
+            let multiple = -q[at(leaving, column)];
+            for row in 1..=klm1 {
+                if row != leaving {
+                    q[at(row, column)] += multiple * q[at(row, entering)];
+                }
+            }
+        }
+        let negative_pivot = -pivot;
+        for row in 1..=klm1 {
+            if row != leaving {
+                q[at(row, entering)] /= negative_pivot;
+            }
+        }
+        q[at(leaving, entering)] = 1.0 / pivot;
+        let old_label = q[at(leaving, n2)];
+        q[at(leaving, n2)] = q[at(klm2, entering)];
+        q[at(klm2, entering)] = old_label;
+    }
+
+    let mut coefficients = vec![0.0_f32; n];
+    let mut absolute_error = 0.0_f64;
+    for row in 1..=k {
+        let signed_label = q[at(row, n2)] as isize;
+        let sign = if signed_label > 0 { 1.0 } else { -1.0 };
+        let label = signed_label.unsigned_abs();
+        if label <= n {
+            coefficients[label - 1] = sign * q[at(row, n1)];
+        } else if label <= n + k {
+            absolute_error += f64::from(q[at(row, n1)]);
+        }
+    }
+    Ok((coefficients, absolute_error as f32, iterations))
+}
+
+/// Robustly remove a polynomial trend and optional nuisance regressors using
+/// AFNI's `THD_generic_detrend_L1` algorithm.
+///
+/// Polynomial terms use Legendre orders `0..=degree`; pass `None` to fit only
+/// the supplied `orts`. Coefficients are returned in that same order. AFNI's
+/// Barrodale–Roberts simplex is reproduced in `f32`, including its `1e-4`
+/// pivot tolerance and iteration limit. Validation completes before `values`
+/// is changed.
+pub fn detrend_l1(
+    values: &mut [f64],
+    polynomial_degree: Option<usize>,
+    orts: &[Vec<f64>],
+) -> Result<L1DetrendReport> {
+    if values.len() <= 1 {
+        return Err(Error::InvalidParameter {
+            name: "L1 detrending samples".into(),
+            reason: format!("needs at least 2 samples, got {}", values.len()),
+        });
+    }
+    let polynomial_count = match polynomial_degree {
+        Some(degree) => degree
+            .checked_add(1)
+            .ok_or_else(|| Error::InvalidParameter {
+                name: "L1 polynomial degree".into(),
+                reason: "is too large".into(),
+            })?,
+        None => 0,
+    };
+    let reference_count =
+        polynomial_count
+            .checked_add(orts.len())
+            .ok_or_else(|| Error::InvalidParameter {
+                name: "L1 reference count".into(),
+                reason: "overflows usize".into(),
+            })?;
+    if reference_count == 0 || reference_count >= values.len() - 1 {
+        return Err(Error::InvalidParameter {
+            name: "L1 reference count".into(),
+            reason: format!(
+                "must be between 1 and samples - 2, got {reference_count} references for {} samples",
+                values.len()
+            ),
+        });
+    }
+
+    let data: Vec<f32> = values
+        .iter()
+        .enumerate()
+        .map(|(index, &value)| checked_f32(&format!("L1 sample {index}"), value))
+        .collect::<Result<_>>()?;
+    let midpoint = 0.5_f32 * (values.len() as f32 - 1.0);
+    let scale = 1.0_f32 / midpoint;
+    let mut references = Vec::with_capacity(reference_count);
+    for order in 0..polynomial_count {
+        references.push(
+            (0..values.len())
+                .map(|sample| {
+                    narrow_to_f32(legendre(
+                        f64::from(scale * (sample as f32 - midpoint)),
+                        order,
+                    ))
+                })
+                .collect(),
+        );
+    }
+    for (ort_index, ort) in orts.iter().enumerate() {
+        if ort.len() != values.len() {
+            return Err(Error::LengthMismatch {
+                what: format!("L1 ort {ort_index}"),
+                expected: values.len(),
+                found: ort.len(),
+            });
+        }
+        let converted: Vec<f32> = ort
+            .iter()
+            .enumerate()
+            .map(|(sample, &value)| {
+                checked_f32(&format!("L1 ort {ort_index} sample {sample}"), value)
+            })
+            .collect::<Result<_>>()?;
+        if converted.iter().all(|&value| value == 0.0) {
+            return Err(Error::InvalidParameter {
+                name: format!("L1 ort {ort_index}"),
+                reason: "must not be identically zero".into(),
+            });
+        }
+        references.push(converted);
+    }
+
+    let (coefficients, absolute_error, iterations) = cl1_unconstrained(&data, &references)?;
+    let mut residuals = data;
+    for (sample, residual) in residuals.iter_mut().enumerate() {
+        for (coefficient, reference) in coefficients.iter().zip(&references) {
+            *residual -= coefficient * reference[sample];
+        }
+    }
+    for (value, residual) in values.iter_mut().zip(residuals) {
+        *value = f64::from(residual);
+    }
+    Ok(L1DetrendReport {
+        coefficients: coefficients.into_iter().map(f64::from).collect(),
+        absolute_error: f64::from(absolute_error),
+        iterations,
+    })
+}
+
+/// Fit the same robust trend as [`detrend_l1`] without changing the samples.
+///
+/// This is the typed equivalent of passing a negative sample count to
+/// `THD_generic_detrend_L1` to request coefficients without subtraction.
+pub fn fit_l1_trend(
+    values: &[f64],
+    polynomial_degree: Option<usize>,
+    orts: &[Vec<f64>],
+) -> Result<L1DetrendReport> {
+    let mut working = values.to_vec();
+    detrend_l1(&mut working, polynomial_degree, orts)
+}
+
+// ---------------------------------------------------------------------------
+// Local despiking
+// ---------------------------------------------------------------------------
+
+fn median(values: &mut [f64]) -> f64 {
+    values.sort_by(f64::total_cmp);
+    let middle = values.len() / 2;
+    if values.len() % 2 == 0 {
+        0.5 * (values[middle - 1] + values[middle])
+    } else {
+        values[middle]
+    }
+}
+
+/// Replace isolated outliers using AFNI's nine-point local median rule
+/// (`THD_despike9`) and return the number replaced.
+///
+/// Each sample is compared with the median of a centered nine-sample window;
+/// the first and last four samples use the first and last complete window.
+/// The threshold is `6.789` times the median of the windows' median absolute
+/// deviations. Series shorter than nine samples and series whose global local
+/// MAD is zero are left unchanged, matching AFNI. Non-finite samples are
+/// rejected before anything is changed. Arithmetic is `f64`, so the result is
+/// numerically equivalent rather than bit-identical to AFNI's `f32`.
+pub fn despike9(values: &mut [f64]) -> Result<usize> {
+    for (sample, &value) in values.iter().enumerate() {
+        ensure_finite(&format!("despike sample {sample}"), value)?;
+    }
+    if values.len() < 9 {
+        return Ok(0);
+    }
+    let len = values.len();
+    let mut medians = Vec::with_capacity(len);
+    let mut deviations = Vec::with_capacity(len);
+    for sample in 0..len {
+        let start = sample.saturating_sub(4).min(len - 9);
+        let mut window = values[start..start + 9].to_vec();
+        let local_median = median(&mut window);
+        window
+            .iter_mut()
+            .for_each(|value| *value = (*value - local_median).abs());
+        medians.push(local_median);
+        deviations.push(median(&mut window));
+    }
+    let threshold = 6.789 * median(&mut deviations);
+    ensure_finite("despike threshold", threshold)?;
+    if threshold <= 0.0 {
+        return Ok(0);
+    }
+    let mut replaced = 0;
+    for (value, &local_median) in values.iter_mut().zip(&medians) {
+        if (*value - local_median).abs() > threshold {
+            *value = local_median;
+            replaced += 1;
+        }
+    }
+    Ok(replaced)
+}
+
+/// Summary returned by [`despike9_rows`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DespikeReport {
+    /// Number of rows in which at least one sample was replaced.
+    pub affected_rows: usize,
+    /// Total number of replaced samples across all rows.
+    pub replaced_samples: usize,
+}
+
+/// Apply [`despike9`] to each row, corresponding to AFNI's
+/// `THD_vectim_despike9` without the `MRI_vectim` container.
+pub fn despike9_rows(rows: &mut [Vec<f64>]) -> Result<DespikeReport> {
+    // Validate the entire collection first so an error cannot leave earlier
+    // rows changed and later rows untouched.
+    for (row, values) in rows.iter().enumerate() {
+        for (sample, &value) in values.iter().enumerate() {
+            ensure_finite(&format!("despike row {row} sample {sample}"), value)?;
+        }
+    }
+    let mut report = DespikeReport::default();
+    for row in rows {
+        let replaced = despike9(row)?;
+        if replaced != 0 {
+            report.affected_rows += 1;
+            report.replaced_samples += replaced;
+        }
+    }
+    Ok(report)
 }
 
 // ---------------------------------------------------------------------------
@@ -386,6 +851,41 @@ fn fft(data: &mut [Complex], inverse: bool) {
     let inv_m = 1.0 / m as f64;
     for k in 0..n {
         data[k] = a[k].scale(inv_m).mul(chirp[k]);
+    }
+}
+
+/// Shift a real series by a fractional number of samples through a zero-padded
+/// Fourier transform. This is the single-row arithmetic used by AFNI's
+/// `fft_shift2`; the caller chooses the even transform length.
+pub(crate) fn fourier_shift_zero_padded(values: &mut [f64], fft_len: usize, shift: f64) {
+    debug_assert!(fft_len >= values.len());
+    debug_assert_eq!(fft_len % 2, 0);
+    let mut transformed = vec![Complex::ZERO; fft_len];
+    for (output, &value) in transformed.iter_mut().zip(values.iter()) {
+        output.re = value;
+    }
+    fft(&mut transformed, false);
+
+    let half = fft_len / 2;
+    let radians = -shift * 2.0 * std::f64::consts::PI / fft_len as f64;
+    for frequency in 1..half {
+        let angle = radians * frequency as f64;
+        let phase = Complex {
+            re: angle.cos(),
+            im: angle.sin(),
+        };
+        transformed[frequency] = transformed[frequency].mul(phase);
+        transformed[fft_len - frequency] = transformed[fft_len - frequency].mul(phase.conj());
+    }
+    // A real signal's Nyquist coefficient is real. AFNI rotates it, then
+    // discards the imaginary component before the inverse transform.
+    transformed[half].re *= (radians * half as f64).cos();
+    transformed[half].im = 0.0;
+
+    fft(&mut transformed, true);
+    let scale = 1.0 / fft_len as f64;
+    for (value, shifted) in values.iter_mut().zip(transformed) {
+        *value = shifted.re * scale;
     }
 }
 
@@ -717,6 +1217,7 @@ pub fn bandpass_vectors(
     match detrend {
         Detrend::Linear => ndof += 1,
         Detrend::Quadratic => ndof += 2,
+        Detrend::Cubic => ndof += 3,
         _ => {}
     }
     vectors.iter_mut().for_each(|v| detrend.apply(v));
@@ -825,6 +1326,21 @@ mod tests {
     }
 
     #[test]
+    fn trigonometric_basis_matches_afni_layout() {
+        let basis = trigonometric_basis(2, 12).unwrap();
+        assert_eq!(basis.len(), 7);
+        assert!(basis.iter().all(|row| row.len() == 12));
+        assert_eq!(basis[0], vec![1.0; 12]);
+        assert!((basis[1][0] + 11.0 / 12.0).abs() < 1e-15);
+        assert!((basis[1][11] - 11.0 / 12.0).abs() < 1e-15);
+        assert!((basis[2][0] - (11.0 / 12.0_f64).powi(2)).abs() < 1e-15);
+        assert!(basis[3][0].abs() < 1e-15);
+        assert!((basis[4][0] - 1.0).abs() < 1e-15);
+        assert!((basis[3][3] - 1.0).abs() < 1e-15);
+        assert!(trigonometric_basis(2, 7).is_err());
+    }
+
+    #[test]
     fn detrending_removes_exactly_what_it_should() {
         let n = 20;
         // A line plus a constant disappears under a linear detrend...
@@ -856,6 +1372,87 @@ mod tests {
         let mut none = vec![1.0, 2.0, 3.0];
         Detrend::None.apply(&mut none);
         assert_eq!(none, vec![1.0, 2.0, 3.0]);
+
+        let mut cubic: Vec<f64> = ramp(n)
+            .iter()
+            .map(|t| 2.0 - 0.5 * t + 0.1 * t * t - 0.003 * t * t * t)
+            .collect();
+        Detrend::Cubic.apply(&mut cubic);
+        assert!(cubic.iter().all(|x| x.abs() < 1e-9));
+        let mut four = vec![1.0, 3.0, 2.0, 8.0];
+        Detrend::Cubic.apply(&mut four);
+        assert_eq!(four, vec![1.0, 3.0, 2.0, 8.0]);
+    }
+
+    #[test]
+    fn l1_detrending_is_robust_and_checked() {
+        let n = 9;
+        let x: Vec<f64> = (0..n)
+            .map(|sample| 2.0 * sample as f64 / (n as f64 - 1.0) - 1.0)
+            .collect();
+        let mut values: Vec<f64> = x.iter().map(|&x| 2.0 + 3.0 * x).collect();
+        values[4] += 100.0;
+        let report = detrend_l1(&mut values, Some(1), &[]).unwrap();
+        assert!((report.coefficients[0] - 2.0).abs() < 1e-5);
+        assert!((report.coefficients[1] - 3.0).abs() < 1e-5);
+        assert!(values
+            .iter()
+            .enumerate()
+            .all(|(sample, value)| sample == 4 || value.abs() < 1e-5));
+        assert!((values[4] - 100.0).abs() < 1e-4);
+        assert!((report.absolute_error - 100.0).abs() < 1e-4);
+
+        let untouched: Vec<f64> = x.iter().map(|&x| 2.0 + 3.0 * x).collect();
+        let fit = fit_l1_trend(&untouched, Some(1), &[]).unwrap();
+        assert_eq!(
+            untouched,
+            x.iter().map(|&x| 2.0 + 3.0 * x).collect::<Vec<_>>()
+        );
+        assert!((fit.coefficients[0] - 2.0).abs() < 1e-5);
+        assert!((fit.coefficients[1] - 3.0).abs() < 1e-5);
+
+        let mut invalid = vec![1.0, 2.0, 3.0, 4.0];
+        let unchanged = invalid.clone();
+        assert!(detrend_l1(&mut invalid, None, &[vec![0.0; 4]]).is_err());
+        assert_eq!(invalid, unchanged);
+        assert!(detrend_l1(&mut invalid, Some(2), &[]).is_err());
+        assert_eq!(invalid, unchanged);
+    }
+
+    #[test]
+    fn nine_point_despiking_matches_afni_rules() {
+        let mut short = vec![0.0; 8];
+        short[3] = 100.0;
+        assert_eq!(despike9(&mut short).unwrap(), 0);
+        assert_eq!(short[3], 100.0);
+
+        let baseline: Vec<f64> = (0..21).map(|i| (i % 3) as f64).collect();
+        let mut spiky = baseline.clone();
+        spiky[0] = 100.0;
+        spiky[10] = -100.0;
+        spiky[20] = 100.0;
+        assert_eq!(despike9(&mut spiky).unwrap(), 3);
+        assert_eq!(spiky[0], 1.0);
+        assert_eq!(spiky[10], 1.0);
+        assert_eq!(spiky[20], 1.0);
+
+        let mut rows = vec![baseline, spiky.clone()];
+        rows[1][10] = 200.0;
+        assert_eq!(
+            despike9_rows(&mut rows).unwrap(),
+            DespikeReport {
+                affected_rows: 1,
+                replaced_samples: 1,
+            }
+        );
+
+        let mut bad_rows = vec![vec![0.0; 9], vec![0.0; 9]];
+        bad_rows[0][4] = 100.0;
+        bad_rows[1][4] = f64::NAN;
+        let unchanged = bad_rows.clone();
+        assert!(despike9_rows(&mut bad_rows).is_err());
+        assert_eq!(bad_rows[0], unchanged[0]);
+        assert!(bad_rows[1][4].is_nan());
     }
 
     #[test]
