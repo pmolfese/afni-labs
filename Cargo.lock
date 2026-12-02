@@ -36,7 +36,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 [[package]]
 name = "afni-core"
 version = "0.1.0"
-source = "git+https://github.com/pmolfese/afni-core?branch=main#0dfd694a77b584a8d65649e382d5443d75cb3505"
+source = "git+https://github.com/pmolfese/afni-core?branch=main#45843592f5336f3198e14d691dcb147ef2869030"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -2743,7 +2743,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "sumaru"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "afni-core",
  "afni-io",

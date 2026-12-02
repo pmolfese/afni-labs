@@ -208,6 +208,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// Launch manual volume alignment with 3D rendering and linked slices.
+    Align(sumaru::alignment::AlignArgs),
     /// Construct an explicit geometric, registered-sphere, ancestry or M2M mapping.
     SurfaceMap(sumaru::surface_mapping_cli::MapArgs),
     /// Recover unique, essentially exact parent IDs; never a geometric fallback.
@@ -457,6 +459,33 @@ fn main() -> Result<()> {
     }
 
     match cli.command {
+        Some(Commands::Align(args)) => {
+            validate_no_viewer_launch_options(
+                &surface_paths,
+                &spec,
+                &surface_lh,
+                &surface_rh,
+                &surface_volume,
+                &overlay,
+                &overlay_pair,
+                &roi,
+                auto_color_niml,
+                &subs,
+                &p_value,
+                &niml_record_path,
+                &tract_paths,
+                &graph_paths,
+                onestate,
+                big_mem,
+                gpu,
+            )?;
+            if volume.is_some() || afni_requested {
+                bail!(
+                    "use `sumaru align --fixed ANAT --moving EPI`; volume/AFNI connection flags do not apply to alignment"
+                );
+            }
+            sumaru::alignment::run(args)?;
+        }
         Some(Commands::SurfaceMap(args)) => sumaru::surface_mapping_cli::run_map(&args)?,
         Some(Commands::RecoverParentIds(args)) => sumaru::surface_mapping_cli::recover(&args)?,
         Some(Commands::MapInfo {
@@ -1085,6 +1114,29 @@ mod tests {
 
     fn surface(value: &str) -> Vec<PathBuf> {
         vec![PathBuf::from(value)]
+    }
+
+    #[test]
+    fn alignment_launch_parses_empty_and_explicit_frames() {
+        let empty = Cli::try_parse_from(["sumaru", "align"]).unwrap();
+        assert!(matches!(empty.command, Some(Commands::Align(_))));
+        let cli = Cli::try_parse_from([
+            "sumaru",
+            "align",
+            "--fixed",
+            "anat.nii.gz",
+            "--moving",
+            "epi.nii.gz",
+            "--moving-frame",
+            "3",
+        ])
+        .unwrap();
+        let Some(Commands::Align(args)) = cli.command else {
+            panic!("expected align")
+        };
+        assert_eq!(args.moving_frame, 3);
+        assert_eq!(args.fixed_frame, 0);
+        assert!(Cli::try_parse_from(["sumaru", "align", "--moving-frame", "3"]).is_err());
     }
 
     #[test]

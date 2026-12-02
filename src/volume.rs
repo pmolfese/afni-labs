@@ -52,10 +52,32 @@ impl Volume {
     /// AFNI prefix (for example `anat+tlrc.`). All other inputs are passed to
     /// the NIfTI reader.
     pub fn read(path: &Path) -> Result<Self> {
+        let mut volume = Self::read_frame(path, 0)?;
+        volume.sanitize_for_display();
+        Ok(volume)
+    }
+
+    /// Read one zero-based 3D frame, preserving nonfinite samples as invalid data.
+    /// NIfTI dimensions beyond time must be singleton; AFNI sub-bricks may differ
+    /// in datatype and scale. Geometry always remains the original header geometry.
+    pub fn read_frame(path: &Path, frame: usize) -> Result<Self> {
+        Self::read_frame_with_count(path, frame).map(|(volume, _)| volume)
+    }
+
+    /// Return source frame count alongside the selected frame, without decoding twice.
+    pub(crate) fn read_frame_with_count(path: &Path, frame: usize) -> Result<(Self, usize)> {
         if let Some(paths) = AfniPaths::resolve(path)? {
-            return Self::read_afni(&paths);
+            return Self::read_afni(&paths, frame);
         }
-        Self::read_nifti(path)
+        Self::read_nifti_frame(path, frame)
+    }
+
+    fn sanitize_for_display(&mut self) {
+        for value in &mut self.data {
+            if !value.is_finite() {
+                *value = 0.0;
+            }
+        }
     }
 
     /// Read a NIfTI (`.nii`/`.nii.gz`) file into a `Volume`.
@@ -64,6 +86,12 @@ impl Volume {
     /// same one AFNI reports as its geometry matrix), so slice planes land in
     /// the world space the surfaces share.
     pub fn read_nifti(path: &std::path::Path) -> Result<Self> {
+        let (mut volume, _) = Self::read_nifti_frame(path, 0)?;
+        volume.sanitize_for_display();
+        Ok(volume)
+    }
+
+    fn read_nifti_frame(path: &Path, frame: usize) -> Result<(Self, usize)> {
         let object = ReaderOptions::new()
             .read_file(path)
             .with_context(|| format!("failed to read volume {}", path.display()))?;
@@ -75,10 +103,24 @@ impl Volume {
             "volume {} has fewer than 3 dimensions ({dim:?})",
             path.display()
         );
+        let frames = dim.get(3).copied().unwrap_or(1) as usize;
+        ensure!(
+            frame < frames,
+            "frame {frame} is out of range (dataset has {frames} frames)"
+        );
+        ensure!(
+            dim.iter().skip(4).all(|&n| n == 1),
+            "non-singleton NIfTI dimensions beyond time are not supported"
+        );
         let dimensions = [dim[0] as usize, dim[1] as usize, dim[2] as usize];
+        ensure!(
+            dimensions.iter().all(|&n| n > 0),
+            "volume dimensions must be positive"
+        );
+        validate_affine(nalgebra_affine_to_cols(&affine))?;
         let [nx, ny, nz] = dimensions;
 
-        // Pull the first 3D frame as f32 in canonical (i,j,k) ndarray order, then
+        // Select one 3D frame in canonical (i,j,k) ndarray order, then
         // copy into our i-fastest buffer.
         let array = object
             .into_volume()
@@ -93,10 +135,14 @@ impl Volume {
             if i >= nx || j >= ny || k >= nz {
                 continue;
             }
-            let value = if value.is_finite() { value } else { 0.0 };
+            if dim.len() > 3 && idx[3] != frame {
+                continue;
+            }
             data[i + nx * (j + ny * k)] = value;
-            min_value = min_value.min(value);
-            max_value = max_value.max(value);
+            if value.is_finite() {
+                min_value = min_value.min(value);
+                max_value = max_value.max(value);
+            }
         }
         if !min_value.is_finite() || !max_value.is_finite() {
             min_value = 0.0;
@@ -106,16 +152,19 @@ impl Volume {
         let voxel_to_world = SurfaceTransform::from_matrix(nalgebra_affine_to_cols(&affine));
         let space = VolumeSpace::new(dimensions, voxel_to_world)?;
 
-        Ok(Self {
-            dimensions,
-            data,
-            space,
-            min_value,
-            max_value,
-        })
+        Ok((
+            Self {
+                dimensions,
+                data,
+                space,
+                min_value,
+                max_value,
+            },
+            frames,
+        ))
     }
 
-    fn read_afni(paths: &AfniPaths) -> Result<Self> {
+    fn read_afni(paths: &AfniPaths, frame: usize) -> Result<(Self, usize)> {
         let header_bytes = std::fs::read(&paths.head)
             .with_context(|| format!("failed to read AFNI header {}", paths.head.display()))?;
         let header = AfniHeader::parse(&header_bytes)
@@ -138,14 +187,39 @@ impl Volume {
             .try_fold(1_usize, |size, dim| size.checked_mul(dim))
             .context("AFNI volume dimensions overflow addressable memory")?;
 
-        // AFNI's own loader defaults old datasets without BRICK_TYPES to short.
-        let brick_type = match header.ints_optional("BRICK_TYPES") {
-            Some(values) => *values.first().context("AFNI BRICK_TYPES is empty")?,
-            None => 1,
+        let types = header.ints_optional("BRICK_TYPES");
+        let frames = header
+            .ints_optional("DATASET_RANK")
+            .and_then(|v| v.get(1))
+            .copied()
+            .map(|n| usize::try_from(n).unwrap_or(0))
+            .unwrap_or_else(|| types.map_or(1, |v| v.len()));
+        ensure!(
+            frame < frames,
+            "frame {frame} is out of range (dataset has {frames} frames)"
+        );
+        let type_at = |i: usize| -> Result<i32> {
+            match types {
+                Some(values) => values
+                    .get(i)
+                    .copied()
+                    .context("AFNI BRICK_TYPES is shorter than DATASET_RANK"),
+                None => Ok(1),
+            }
         };
+        let brick_type = type_at(frame)?;
+        let mut skip = 0_u64;
+        for i in 0..frame {
+            let bytes = voxel_count
+                .checked_mul(brick_bytes(type_at(i)?)?)
+                .context("AFNI frame size overflow")?;
+            skip = skip
+                .checked_add(bytes as u64)
+                .context("AFNI frame offset overflow")?;
+        }
         let scale = header
             .floats_optional("BRICK_FLOAT_FACS")
-            .and_then(|values| values.first().copied())
+            .and_then(|values| values.get(frame).copied())
             .filter(|factor| *factor > 0.0)
             .unwrap_or(1.0);
         let little_endian = match header.string_optional("BYTEORDER_STRING") {
@@ -166,25 +240,30 @@ impl Volume {
                     format!("failed to open AFNI brick {}", paths.brik.display())
                 })?)
             };
-        let data = decode_afni_brick(
-            BufReader::new(reader),
-            brick_type,
-            voxel_count,
-            little_endian,
-            scale,
-        )
-        .with_context(|| format!("failed to decode AFNI brick {}", paths.brik.display()))?;
+        let mut reader = BufReader::new(reader);
+        let skipped = std::io::copy(&mut reader.by_ref().take(skip), &mut std::io::sink())?;
+        ensure!(
+            skipped == skip,
+            "AFNI brick is shorter than the selected frame offset"
+        );
+        let data = decode_afni_brick(reader, brick_type, voxel_count, little_endian, scale)
+            .with_context(|| format!("failed to decode AFNI brick {}", paths.brik.display()))?;
         let (min_value, max_value) = finite_range(&data);
 
-        let voxel_to_world = SurfaceTransform::from_matrix(header.voxel_to_ras()?);
+        let affine = header.voxel_to_ras()?;
+        validate_affine(affine)?;
+        let voxel_to_world = SurfaceTransform::from_matrix(affine);
         let space = VolumeSpace::new(dimensions, voxel_to_world)?;
-        Ok(Self {
-            dimensions,
-            data,
-            space,
-            min_value,
-            max_value,
-        })
+        Ok((
+            Self {
+                dimensions,
+                data,
+                space,
+                min_value,
+                max_value,
+            },
+            frames,
+        ))
     }
 
     /// Sample the scalar value at integer voxel coordinates, if in range.
@@ -459,6 +538,29 @@ impl<'a> HeaderScanner<'a> {
     }
 }
 
+fn validate_affine(columns: [[f32; 4]; 4]) -> Result<()> {
+    let matrix = glam::Mat4::from_cols_array_2d(&columns);
+    ensure!(
+        matrix.is_finite()
+            && matrix.determinant().is_finite()
+            && matrix.determinant().abs() > 1e-12
+            && matrix.inverse().is_finite(),
+        "volume has a nonfinite or singular voxel-to-world affine"
+    );
+    Ok(())
+}
+
+fn brick_bytes(kind: i32) -> Result<usize> {
+    match kind {
+        0 => Ok(1),
+        1 => Ok(2),
+        2 | 3 | 7 => Ok(4),
+        4 | 5 => Ok(8),
+        6 => Ok(3),
+        _ => bail!("unsupported AFNI BRICK_TYPES code {kind}"),
+    }
+}
+
 fn decode_afni_brick(
     mut reader: impl Read,
     brick_type: i32,
@@ -466,15 +568,7 @@ fn decode_afni_brick(
     little_endian: bool,
     scale: f32,
 ) -> Result<Vec<f32>> {
-    let bytes_per_voxel = match brick_type {
-        0 => 1,
-        1 => 2,
-        2 | 3 => 4,
-        4 | 5 => 8,
-        6 => 3,
-        7 => 4,
-        _ => bail!("unsupported AFNI BRICK_TYPES code {brick_type}"),
-    };
+    let bytes_per_voxel = brick_bytes(brick_type)?;
     let byte_count = voxel_count
         .checked_mul(bytes_per_voxel)
         .context("AFNI brick size overflow")?;
@@ -527,7 +621,7 @@ fn decode_afni_brick(
             }
             _ => unreachable!(),
         } * scale;
-        data.push(if value.is_finite() { value } else { 0.0 });
+        data.push(value);
     }
     Ok(data)
 }
@@ -536,8 +630,10 @@ fn finite_range(data: &[f32]) -> (f32, f32) {
     let mut min = f32::INFINITY;
     let mut max = f32::NEG_INFINITY;
     for &value in data {
-        min = min.min(value);
-        max = max.max(value);
+        if value.is_finite() {
+            min = min.min(value);
+            max = max.max(value);
+        }
     }
     if min.is_finite() && max.is_finite() {
         (min, max)
@@ -683,5 +779,108 @@ count = 12
             transform.transform_point([1.0, 1.0, 1.0]),
             [-11.0, -18.0, 33.0]
         );
+    }
+}
+
+#[cfg(test)]
+mod alignment_frame_tests {
+    use super::*;
+    fn directory(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "sumaru-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+    #[test]
+    fn nifti_frame_zero_and_selected_frame_do_not_overwrite_each_other() {
+        let dir = directory("nifti-frames");
+        let path = dir.join("two_frames.nii");
+        // Minimal NIfTI-1, two 2x2x2 float32 volumes, valid sform.
+        let mut bytes = vec![0u8; 352];
+        bytes[0..4].copy_from_slice(&348_i32.to_le_bytes());
+        for (i, n) in [4_i16, 2, 2, 2, 2, 1, 1, 1].into_iter().enumerate() {
+            bytes[40 + 2 * i..42 + 2 * i].copy_from_slice(&n.to_le_bytes());
+        }
+        bytes[70..72].copy_from_slice(&16_i16.to_le_bytes());
+        bytes[72..74].copy_from_slice(&32_i16.to_le_bytes());
+        for i in 0..8 {
+            bytes[76 + 4 * i..80 + 4 * i].copy_from_slice(&1_f32.to_le_bytes());
+        }
+        bytes[108..112].copy_from_slice(&352_f32.to_le_bytes());
+        bytes[112..116].copy_from_slice(&1_f32.to_le_bytes());
+        bytes[254..256].copy_from_slice(&1_i16.to_le_bytes());
+        for (offset, value) in [(280, 1_f32), (300, 2.0), (320, 3.0)] {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes[344..348].copy_from_slice(b"n+1\0");
+        for value in (0..16).map(|i| if i == 15 { f32::NAN } else { i as f32 }) {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        std::fs::write(&path, bytes).unwrap();
+        let zero = Volume::read(&path).unwrap();
+        assert_eq!(zero.data, (0..8).map(|i| i as f32).collect::<Vec<_>>());
+        let (one, count) = Volume::read_frame_with_count(&path, 1).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(one.data[0], 8.0);
+        assert!(one.data[7].is_nan());
+        assert_eq!(one.max_value, 14.0);
+        assert_eq!(one.space.voxel_to_world([1.0; 3]), [1.0, 2.0, 3.0]);
+        assert!(Volume::read_frame(&path, 2).is_err());
+        // Both 3D and singleton-time 4D inputs must suppress frame selection.
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.truncate(352 + 8 * 4);
+        bytes[48..50].copy_from_slice(&1_i16.to_le_bytes());
+        for rank in [3_i16, 4] {
+            bytes[40..42].copy_from_slice(&rank.to_le_bytes());
+            std::fs::write(&path, &bytes).unwrap();
+            let (single, count) = Volume::read_frame_with_count(&path, 0).unwrap();
+            assert_eq!(count, 1);
+            assert_eq!(single.data, zero.data);
+            assert!(Volume::read_frame(&path, 1).is_err());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn afni_selects_mixed_type_scaled_compressed_subbrick() {
+        use std::io::Write;
+        let dir = directory("afni-frames");
+        let head = dir.join("two+orig.HEAD");
+        let brik = dir.join("two+orig.BRIK.gz");
+        std::fs::write(&head,"type = integer-attribute\nname = DATASET_DIMENSIONS\ncount = 3\n2 1 1\ntype = integer-attribute\nname = DATASET_RANK\ncount = 2\n3 2\ntype = integer-attribute\nname = BRICK_TYPES\ncount = 2\n0 3\ntype = float-attribute\nname = BRICK_FLOAT_FACS\ncount = 2\n0 2\ntype = string-attribute\nname = BYTEORDER_STRING\ncount = 10\n'LSB_FIRST~\ntype = float-attribute\nname = IJK_TO_DICOM_REAL\ncount = 12\n1 0 0 10 0 1 0 20 0 0 1 30\n").unwrap();
+        let mut data = vec![3, 4];
+        data.extend_from_slice(&5_f32.to_le_bytes());
+        data.extend_from_slice(&7_f32.to_le_bytes());
+        let mut gz = flate2::write::GzEncoder::new(
+            File::create(brik).unwrap(),
+            flate2::Compression::default(),
+        );
+        gz.write_all(&data).unwrap();
+        gz.finish().unwrap();
+        assert_eq!(Volume::read_frame(&head, 0).unwrap().data, [3.0, 4.0]);
+        let (one, count) = Volume::read_frame_with_count(&head, 1).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(one.data, [10.0, 14.0]);
+        assert_eq!(one.space.voxel_to_world([0.0; 3]), [-10.0, -20.0, 30.0]);
+        assert!(Volume::read_frame(&head, 2).is_err());
+        let header = std::fs::read_to_string(&head).unwrap();
+        std::fs::write(&head, header.replace("3 2\n", "3 1\n")).unwrap();
+        let (single, count) = Volume::read_frame_with_count(&head, 0).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(single.data, [3.0, 4.0]);
+        assert!(Volume::read_frame(&head, 1).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn rejects_invalid_geometry() {
+        assert!(validate_affine([[0.0; 4]; 4]).is_err());
+        let mut cols = glam::Mat4::IDENTITY.to_cols_array_2d();
+        cols[0][0] = f32::INFINITY;
+        assert!(validate_affine(cols).is_err());
     }
 }

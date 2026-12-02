@@ -8,6 +8,7 @@
 // See LICENSE for the full public-domain notice and disclaimer.
 
 pub mod afni;
+pub mod alignment;
 pub mod cluster;
 pub mod color;
 pub mod command;
