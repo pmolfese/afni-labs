@@ -62,6 +62,7 @@ AFNI/SUMA, and why, is listed in
 | `src/automask.rs` | AFNI-compatible clip-level estimation, frame combination, 2D/3D automasking, largest-component filtering, peeling, and gap filling |
 | `src/graph.rs`, `src/tract.rs` | Validated networks (full / triangular / sparse edge layouts, measures, ranges, thresholds) and tracts (length, tangents, bounds, selection) |
 | `src/signal.rs`, `src/correlation.rs`, `src/instacorr.rs` | Polynomial/Fourier regressors, least-squares and robust L1 detrending, nine-point despiking, orts, spectra and FFT bandpass; standalone product-moment/rank correlations and distances; SUMA-style seed correlation returning `Correl(samples, 1, removed_dof)` |
+| `src/registration_cost.rs`, `src/registration_cost/` | All eleven advertised 3dAllineate matching costs, aliases, histogram options, local spatial blocks, composite modifiers, and C conformance fixtures; see [compatibility details](docs/REGISTRATION_COSTS.md) |
 | `src/slice_timing.rs` | AFNI-compatible Fourier, polynomial, and weighted-sinc slice-time correction for frame arrays and dense volume datasets |
 | `src/timeseries.rs` | Allocation-free row/time-series views over column-major datasets, including reusable work buffers and sparse sample lookup |
 | `src/mask.rs` | Domain-sized sample masks, numeric membership rules, sparse row mapping, and checked boolean composition |

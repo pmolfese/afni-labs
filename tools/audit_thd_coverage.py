@@ -92,7 +92,7 @@ area(
     "thd_correlate.c thd_incorrelate.c thd_Tcorr1D.c thd_bstrap_corr.c thd_ballcorr.c",
     "partial",
     "afni-core::correlation, afni-core::instacorr",
-    "Standalone Pearson, covariance, weighted/partial Pearson, rank/quantile correlations, and L1/L2 distance are covered; mutual-information, bootstrap, and ball-correlation families are missing.",
+    "Standalone correlation/distance primitives and the eleven 3dAllineate costs (registration_cost) are covered; INCOR/3dQwarp, bootstrap, and ball-correlation families remain separate gaps. See REGISTRATION_COSTS.md for scope.",
 )
 area(
     "thd_bstats.c thd_mean_dset.c thd_countb.c thd_remove_allzero.c",

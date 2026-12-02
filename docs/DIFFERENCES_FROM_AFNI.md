@@ -253,3 +253,12 @@ The language is `3dcalc`'s, as implemented by `parser.f`. Checked against the li
 | C-9 | DEVIATION | `within(...)`, `orstat(...)`, `pairmax/pairmin(...)` read past their arguments when given too few. | Parse error: `within` needs 3 arguments, the others 2 or more. | — | — |
 | C-10 | DEVIATION | Only the space character is ignored. | All whitespace. | — | — |
 | C-11 | ADDED | No `< <= > >= == != && \|\| ! ?:` operators. | Added as sugar, precedence low to high: `?:` (right-assoc), `\|\|`, `&&`, `== !=`, `< <= > >=`, `+ -`, `* /`, unary `! - +`, `**`. Comparisons and booleans give 1 or 0, any nonzero value is true. A comparison with NaN is false (unlike `step`, which is 1, C-6). A single `=`, `&` or `\|` is an error. | In the fixture each operator is recorded with AFNI's value for its function form (`a<b` = `step(b-a)`, `a==b` = `equals(a,b)`, `a&&b` = `and(a,b)`, `c?t:f` = `ifelse(c,t,f)`). The live test skips them (1deval rejects the operators). | — |
+
+## Registration cost functions
+
+See [REGISTRATION_COSTS.md](REGISTRATION_COSTS.md#numerical-compatibility-and-intentional-differences).
+The numerical target is `GA_scalar_costfun`, including its standalone MI,
+CR histogram-axis and composite-default quirks. Intentional differences include
+unambiguous full aliases, strict modifier validation, explicit options instead
+of C global state, invalid-input errors, skipping zero-weight local blocks, and
+no stale histogram reuse or randomized rounding.

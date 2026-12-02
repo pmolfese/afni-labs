@@ -87,6 +87,7 @@
 //! | [`afni_colors`] | AFNI's built-in color scales, exactly | 4 |
 //! | [`suma_colormaps`] | SUMA's standard named color maps, exactly | 4 |
 //! | [`composite`] | Alpha compositing (straight alpha) of underlay and overlay planes | 5 |
+//! | [`registration_cost`] | Eleven 3dAllineate costs, aliases, histograms, local blocks, composites | — |
 //! | [`correlation`] | Pearson, rank correlations, covariance, and slice distances | 9 |
 //! | [`overlay`] | Overlay evaluation: colors, pass mask, diagnostics | 5 |
 //! | [`volume_cluster`] | Voxel connectivity (NN1/2/3) and clustering of a volume | 7 |
@@ -187,6 +188,7 @@ pub mod numeric;
 pub mod overlay;
 pub mod processing;
 pub mod reduction;
+pub mod registration_cost;
 pub mod roi;
 pub mod roi_edit;
 pub mod roi_ops;

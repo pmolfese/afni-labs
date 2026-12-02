@@ -158,3 +158,12 @@ When a public callable is added or renamed, update its family here. When the
 implementation deliberately follows a particular AFNI/SUMA symbol, name that
 symbol in the callable's Rustdoc as well. Use **Program**, **Workflow**, or
 **Core** when there is no honest one-to-one function mapping.
+
+## Registration matching costs
+
+`registration_cost::CostSpec::evaluate` ports `GA_scalar_costfun`,
+`GA_pearson_local` and the histogram cost routines in `thd_correlate.c`.
+`LocalBlocks::from_grid` ports `create_GA_BLOK_set`. All eleven advertised
+3dAllineate costs and full aliases are supported. See
+[REGISTRATION_COSTS.md](REGISTRATION_COSTS.md) for formulas, explicit setup
+requirements, C conformance evidence, and intentional parser differences.
