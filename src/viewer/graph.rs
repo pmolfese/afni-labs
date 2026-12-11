@@ -14,6 +14,31 @@
 use super::*;
 
 impl ViewerState {
+    pub(super) fn export_graph_one_d(&mut self) -> Result<()> {
+        let Some(snapshot) = self.graph_snapshot.as_ref() else {
+            self.log_status("Pick a node before exporting graph data.");
+            return Ok(());
+        };
+        let table = graph_one_d(snapshot)?;
+        let dialog = dialog_with_start_directory(
+            rfd::FileDialog::new()
+                .set_title("Export graph data as AFNI 1D")
+                .add_filter("AFNI 1D", &["1D"])
+                .set_file_name(format!("sumaru_node_{}.1D", snapshot.node_index)),
+            self.surface_path.as_ref(),
+        );
+        let Some(path) = dialog.save_file() else {
+            self.log_status("Graph export cancelled.");
+            return Ok(());
+        };
+        let path = append_one_d_extension(path);
+        table
+            .write(&path)
+            .with_context(|| format!("failed to export graph data to {}", path.display()))?;
+        self.log_status(format!("Saved graph data {}.", path.display()));
+        Ok(())
+    }
+
     pub(super) fn graph_matrix_dock_open(&self) -> bool {
         self.active_scene_object
             .and_then(|index| self.scene_objects.get(index))
@@ -352,6 +377,60 @@ impl ViewerState {
     }
 }
 
+fn append_one_d_extension(path: PathBuf) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("1D"))
+    {
+        path
+    } else {
+        let mut name = path.into_os_string();
+        name.push(".1D");
+        PathBuf::from(name)
+    }
+}
+
+/// Export exactly the plotted traces, preserving source sample alignment even
+/// when a comparison has missing values. No node/time column is added.
+fn graph_one_d(snapshot: &GraphSnapshot) -> Result<afni_io::onedee::OneD> {
+    let series = std::iter::once((snapshot.overlay_label.as_str(), &snapshot.points))
+        .chain(
+            snapshot
+                .comparison_series
+                .iter()
+                .map(|series| (series.label.as_str(), &series.points)),
+        )
+        .collect::<Vec<_>>();
+    let mut rows = std::collections::BTreeMap::new();
+    for (column, (_, points)) in series.iter().enumerate() {
+        for point in *points {
+            let row = rows
+                .entry(point.column_index)
+                .or_insert_with(|| vec![f64::NAN; series.len()]);
+            row[column] = f64::from(point.value);
+        }
+    }
+    if rows.is_empty() {
+        bail!("No plotted values are available to export.");
+    }
+    let mut table = afni_io::onedee::OneD::from_rows(rows.into_values().collect())?;
+    table.comments.push(format!("Node {}", snapshot.node_index));
+    for (column, (label, _)) in series.iter().enumerate() {
+        // Dataset labels may contain newlines; keep all metadata in comments.
+        let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+        table.comments.push(format!(
+            "Column {}: node {} — {}",
+            column + 1,
+            snapshot.node_index,
+            label
+        ));
+    }
+    if table.values.iter().any(|value| value.is_nan()) {
+        table.comments.push("Missing samples are NaN.".into());
+    }
+    Ok(table)
+}
+
 fn graph_y_range_for_series(
     points: &[GraphPoint],
     comparison_series: &[GraphSeries],
@@ -433,6 +512,104 @@ fn graph_y_padding(base: f32, magnitude: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn export_snapshot() -> GraphSnapshot {
+        GraphSnapshot {
+            node_index: 42,
+            surface_position: [0.0; 3],
+            surface_label: "lh".into(),
+            overlay_label: "active condition".into(),
+            points: vec![
+                GraphPoint {
+                    column_index: 1,
+                    label: "a".into(),
+                    value: 1.25e-12,
+                },
+                GraphPoint {
+                    column_index: 2,
+                    label: "b".into(),
+                    value: -2.5e-12,
+                },
+            ],
+            active_series_index: 0,
+            comparison_series: Vec::new(),
+            y_range: ValueRange {
+                min: -3.0e-12,
+                max: 2.0e-12,
+            },
+        }
+    }
+
+    #[test]
+    fn graph_export_round_trips_small_values_and_node_comments() {
+        let snapshot = export_snapshot();
+        let text = graph_one_d(&snapshot).unwrap().to_1d_string();
+        assert!(text.starts_with("# Node 42\n# Column 1: node 42"));
+        let table = afni_io::onedee::OneD::parse(&text).unwrap();
+        assert_eq!((table.rows, table.cols), (2, 1));
+        for (row, point) in snapshot.points.iter().enumerate() {
+            assert_eq!(table.get(row, 0).unwrap() as f32, point.value);
+        }
+    }
+
+    #[test]
+    fn graph_export_aligns_comparisons_without_shifting_missing_samples() {
+        let mut snapshot = export_snapshot();
+        snapshot.comparison_series = vec![
+            GraphSeries {
+                label: "Raw\nsampled data".into(),
+                color_index: 1,
+                points: vec![GraphPoint {
+                    column_index: 2,
+                    label: "b".into(),
+                    value: 7.0,
+                }],
+            },
+            GraphSeries {
+                label: "Second condition".into(),
+                color_index: 2,
+                points: vec![
+                    GraphPoint {
+                        column_index: 1,
+                        label: "a".into(),
+                        value: 8.0,
+                    },
+                    GraphPoint {
+                        column_index: 2,
+                        label: "b".into(),
+                        value: 9.0,
+                    },
+                ],
+            },
+        ];
+        let text = graph_one_d(&snapshot).unwrap().to_1d_string();
+        let table = afni_io::onedee::OneD::parse(&text).unwrap();
+        assert_eq!((table.rows, table.cols), (2, 3));
+        assert!(table.get(0, 1).unwrap().is_nan());
+        assert_eq!(table.get(1, 1), Some(7.0));
+        assert_eq!(table.column(2).unwrap(), [8.0, 9.0]);
+        assert!(
+            table
+                .comments
+                .iter()
+                .any(|line| line == "Column 2: node 42 — Raw sampled data")
+        );
+    }
+
+    #[test]
+    fn graph_export_rejects_empty_data_and_preserves_filename_extensions() {
+        let mut snapshot = export_snapshot();
+        snapshot.points.clear();
+        assert!(graph_one_d(&snapshot).is_err());
+        for (name, expected) in [
+            ("node", "node.1D"),
+            ("node.1D", "node.1D"),
+            ("node.1d", "node.1d"),
+            ("node.data", "node.data.1D"),
+        ] {
+            assert_eq!(append_one_d_extension(name.into()), PathBuf::from(expected));
+        }
+    }
 
     fn graph_point(value: f32) -> GraphPoint {
         GraphPoint {

@@ -4599,6 +4599,11 @@ impl ViewerState {
                 ViewerCommand::SetGraphWindowOpen(open) => {
                     self.set_graph_window_open(open);
                 }
+                ViewerCommand::ExportGraphOneD => {
+                    if let Err(error) = self.export_graph_one_d() {
+                        self.set_error(error);
+                    }
+                }
                 ViewerCommand::NudgeCamera(direction) => {
                     let direction = match direction {
                         ViewNudge::Left => CameraNudgeDirection::Left,

@@ -601,6 +601,7 @@ pub enum ViewerCommand {
     SetMaskControllerOpen(bool),
     OpenGraphForPick,
     SetGraphWindowOpen(bool),
+    ExportGraphOneD,
     NudgeCamera(ViewNudge),
     Preset(ViewPreset),
     HemisphereLayout(HemisphereLayout),

@@ -657,10 +657,17 @@ differences, examples, diagnostics, and known limitations.
   views. The VIEW section also has `Save` and `Montage` buttons. When a
   thresholded overlay is active, a second `_cmap`-suffixed file is saved
   alongside the screenshot with the colorbar rendered on the right side.
+  Current-view screenshots include the open graph dock in both regular and
+  timecourse modes.
 - Press `F5` to switch the background between black and white.
 - Press `g` to open or close the graph dock at the bottom of the view window.
   When open, right-click picks update the graph live. Drag the handle at the
   top of the dock to resize it; the 3D viewport adjusts to match.
+  Use **Export 1D** in the dock to save the plotted data as an AFNI `.1D` file:
+  one column per trace (including raw/comparison traces), one row per sample,
+  and `#` comments identifying the selected node and each column. Values match
+  the graph, including timecourse baseline/amplitude settings; missing values
+  in comparison traces are written as `NaN`.
 - Hold Option and press an arrow key for preset views:
   - Option-Left: left side view
   - Option-Right: right side view

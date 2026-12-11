@@ -427,7 +427,7 @@ impl ViewerState {
         actions
     }
 
-    fn draw_graph_matrix_dock_ui(
+    pub(super) fn draw_graph_matrix_dock_ui(
         &mut self,
         root_ui: &mut egui::Ui,
         actions: &mut Vec<ViewerCommand>,
@@ -861,6 +861,18 @@ impl ViewerState {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Close").clicked() {
                             actions.push(ViewerCommand::SetGraphWindowOpen(false));
+                        }
+                        if ui
+                            .add_enabled(
+                                self.graph_snapshot.is_some(),
+                                egui::Button::new("Export 1D"),
+                            )
+                            .on_hover_text(
+                                "Save plotted traces as AFNI 1D columns with node-number comments",
+                            )
+                            .clicked()
+                        {
+                            actions.push(ViewerCommand::ExportGraphOneD);
                         }
                     });
                 });

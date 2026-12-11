@@ -15,7 +15,7 @@
 use super::*;
 
 impl ViewerState {
-    /// Capture the current 3D view to a PNG (key `r`), plus colorbar companion.
+    /// Capture the current view, including its open graph dock (key `r`).
     pub(super) fn save_current_view_screenshot(&mut self) -> Result<()> {
         if !self.has_renderable_surface() {
             self.log_status("Load a surface before saving a screenshot.");
@@ -33,7 +33,7 @@ impl ViewerState {
 
         self.check_qc_capture_paths(&path)?;
         let camera = self.camera.clone();
-        let image = self.capture_surface_view(&camera)?;
+        let image = self.capture_view(&camera, true)?;
         screenshot::save_png(&path, &image)?;
         self.save_qc_report(&path)?;
         self.log_status(format!("Saved screenshot {}.", path.display()));
@@ -397,8 +397,30 @@ impl ViewerState {
 
     /// Render the surface offscreen with a given camera and read back pixels.
     pub(super) fn capture_surface_view(&mut self, camera: &Camera) -> Result<ScreenshotImage> {
+        self.capture_view(camera, false)
+    }
+
+    fn capture_view(&mut self, camera: &Camera, include_graph: bool) -> Result<ScreenshotImage> {
         let width = self.view.config.width.max(1);
         let height = self.view.config.height.max(1);
+        // Use an independent egui frame so capture cannot consume live input,
+        // disturb the on-screen font atlas, or execute UI commands.
+        let graph_frame = if include_graph && self.bottom_dock_open() {
+            Some(graph_capture_frame(
+                [width, height],
+                self.view.egui.ctx.pixels_per_point(),
+                |ui| {
+                    let mut ignored_actions = Vec::new();
+                    if self.graph_matrix_dock_open() {
+                        self.draw_graph_matrix_dock_ui(ui, &mut ignored_actions);
+                    } else {
+                        self.draw_graph_dock_ui(ui, &mut ignored_actions);
+                    }
+                },
+            ))
+        } else {
+            None
+        };
         let extent = wgpu::Extent3d {
             width,
             height,
@@ -432,6 +454,52 @@ impl ViewerState {
                 label: Some("screenshot render encoder"),
             });
         self.encode_surface_render_pass(&mut encoder, &screenshot_view, &depth_buffer.view);
+        let mut command_buffers = Vec::new();
+        // Keep the renderer (and its textures) alive until readback completes.
+        let mut graph_renderer = None;
+        if let Some((ctx, mut output)) = graph_frame {
+            let mut renderer = Renderer::new(
+                &self.device,
+                self.view.config.format,
+                RendererOptions::default(),
+            );
+            for (id, deltas) in std::mem::take(&mut output.textures_delta.set) {
+                for delta in deltas {
+                    renderer.update_texture(&self.device, &self.queue, id, &delta);
+                }
+            }
+            output.textures_delta.clear();
+            let paint_jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
+            let screen = ScreenDescriptor {
+                size_in_pixels: [width, height],
+                pixels_per_point: output.pixels_per_point,
+            };
+            command_buffers.extend(renderer.update_buffers(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &paint_jobs,
+                &screen,
+            ));
+            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("screenshot graph render pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &screenshot_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+                multiview_mask: None,
+            });
+            renderer.render(&mut pass.forget_lifetime(), &paint_jobs, &screen);
+            graph_renderer = Some(renderer);
+        }
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &screenshot_texture,
@@ -449,7 +517,8 @@ impl ViewerState {
             },
             extent,
         );
-        self.queue.submit([encoder.finish()]);
+        command_buffers.push(encoder.finish());
+        self.queue.submit(command_buffers);
 
         let buffer_slice = readback_buffer.slice(..);
         let (sender, receiver) = mpsc::channel();
@@ -476,7 +545,92 @@ impl ViewerState {
         )?;
         drop(mapped);
         readback_buffer.unmap();
+        drop(graph_renderer);
 
         ScreenshotImage::new(width, height, rgba)
+    }
+}
+
+/// A fresh, input-free frame at the view's physical size and display scale.
+fn graph_capture_frame(
+    size: [u32; 2],
+    pixels_per_point: f32,
+    draw: impl FnMut(&mut egui::Ui),
+) -> (egui::Context, egui::FullOutput) {
+    let ctx = egui::Context::default();
+    ctx.set_visuals(egui::Visuals::dark());
+    ctx.set_pixels_per_point(pixels_per_point);
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(size[0] as f32, size[1] as f32) / pixels_per_point,
+        )),
+        ..Default::default()
+    };
+    let output = ctx.run_ui(input, draw);
+    (ctx, output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_frame_contains_graph_geometry_and_fonts_at_display_scale() {
+        for scale in [1.0, 2.0] {
+            let mut graph_rect = egui::Rect::NOTHING;
+            let (ctx, mut output) = graph_capture_frame([1200, 1000], scale, |root| {
+                egui::Panel::bottom("graph_dock")
+                    .exact_size(200.0)
+                    .show(root, |ui| {
+                        graph_rect = ui.max_rect();
+                        let snapshot = GraphSnapshot {
+                            node_index: 42,
+                            surface_position: [0.0; 3],
+                            surface_label: "lh".into(),
+                            overlay_label: "test".into(),
+                            points: [0.0, 1.0, 0.0]
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, value)| GraphPoint {
+                                    column_index: index,
+                                    label: index.to_string(),
+                                    value,
+                                })
+                                .collect(),
+                            active_series_index: 0,
+                            comparison_series: Vec::new(),
+                            y_range: ValueRange {
+                                min: -0.1,
+                                max: 1.1,
+                            },
+                        };
+                        draw_graph_snapshot(
+                            ui,
+                            &snapshot,
+                            OverlayColumnSelections::default(),
+                            None,
+                        );
+                    });
+            });
+            assert_eq!(output.pixels_per_point, scale);
+            assert!(graph_rect.top() >= 1000.0 / scale - 200.0);
+            // A fresh renderer needs a full font allocation before any patches.
+            assert!(!output.textures_delta.set.is_empty());
+            for deltas in output.textures_delta.set.values() {
+                assert!(deltas.first().unwrap().pos.is_none());
+            }
+            let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
+            let line_color = timecourse_series_color(0);
+            assert!(
+                jobs.iter().any(|job| match &job.primitive {
+                    egui::epaint::Primitive::Mesh(mesh) =>
+                        mesh.vertices.iter().any(|v| v.color == line_color),
+                    _ => false,
+                }),
+                "capture must contain the plotted trace"
+            );
+            output.textures_delta.clear();
+        }
     }
 }
