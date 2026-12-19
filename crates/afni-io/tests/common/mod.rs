@@ -7,7 +7,7 @@
 //! * **Reference** fixtures: large or non-public files (subject anatomy,
 //!   unpublished results, live AFNI talk recordings) that stay outside the
 //!   repo. Point `AFNI_IO_REFERENCE_DIR` at a directory holding them (for
-//!   example `../sumaru/testing`). [`reference`] returns `None` when the
+//!   example `../../apps/sumaru/testing`). [`reference`] returns `None` when the
 //!   variable is unset, so those tests skip; when it *is* set, a missing file
 //!   is a hard failure rather than a silent skip.
 

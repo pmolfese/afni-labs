@@ -5,22 +5,18 @@
 This document records the Phase 0 decisions. Code comments and the roadmap
 (`afni-core_ROADMAP.md`) refer back to it.
 
-## 1. Separate projects, one-way dependency
+## 1. One workspace, one-way dependencies
 
-`afni-core`, `afni-io`, and the viewers (`sumaru`, `afniru`) are **separate
-Cargo projects**, each with its own `Cargo.toml`, `target/`, and (for
-`afni-io`) git history. There is deliberately no shared Cargo workspace.
+The five packages share the [workspace](../../../Cargo.toml), lockfile and build
+directory. Each package declares its own dependencies and minimum Rust version.
 
 ```text
-   sumaru ───────▶ afni-core ◀─────── afniru
-     │                 ▲                 │
-     └───────────▶ afni-io ◀─────────────┘
-                       │
-                       └──▶ afni-core   (adapters only, from Phase 1)
+afniru, sumaru  ──▶ afni-core
+       │                ▲
+       └──────────▶ afni-io ◀── afni-drive (talk feature)
 ```
 
-* `afni-io → afni-core` is allowed: `afni-io` will gain adapters that turn
-  decoded files into core types, via `afni-core = { path = "../afni-core" }`.
+* `afni-io → afni-core` lets adapters convert decoded files into core types.
 * `afni-core → afni-io` is **forbidden** (it would create a cycle and make the
   meaning layer depend on file formats).
 

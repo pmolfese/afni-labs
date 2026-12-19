@@ -6,7 +6,7 @@ or require GPU libraries.
 
 ## Build locally
 
-From the repository root, using Python 3.13:
+From `apps/sumaru`, using Python 3.13:
 
 ```sh
 python3.13 -m venv .venv-docs
@@ -29,7 +29,7 @@ The build treats warnings as errors. CircleCI runs the same build in a separate
 ## Edit pages
 
 Add Markdown pages under `docs/` and list them in the appropriate toctree in
-`index.md`. Several pages include sections of the repository README to avoid
+`index.md`. Several pages include sections of the Sumaru README to avoid
 maintaining two copies; edit those sections in `README.md`. Their include
 boundaries depend on the README headings.
 
@@ -43,7 +43,7 @@ files outside the documentation tree.
 After these files are pushed to GitHub:
 
 1. Sign in to [Read the Docs](https://app.readthedocs.org/).
-2. Import the `pmolfese/sumaru` repository through the GitHub integration.
+2. Import the `pmolfese/afni-rust` repository through the GitHub integration.
 3. Use the root `.readthedocs.yaml` configuration.
 4. Select the branch containing this configuration for the first build. Once
    merged, use `main` as the default branch.

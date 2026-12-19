@@ -1,2 +1,6 @@
 target/
 .DS_Store
+
+# Local design mockups, example anatomy and AFNI recordings
+/apps/afniru/mockups/
+/apps/sumaru/testing/*

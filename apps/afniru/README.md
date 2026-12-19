@@ -8,14 +8,13 @@ see [`afniru_ROADMAP.md`](afniru_ROADMAP.md) for status and
 
 ## Build and run
 
-Needs Rust 1.99+ and the sibling checkouts `../afni-io` (and `../afni-core`,
-via the git-ignored `.cargo/config.toml` patch; remove that file to fetch
-afni-core from GitHub instead).
+Use Rust 1.99+ and run these commands from the workspace root.
+Cargo uses the local `afni-io` and `afni-core` libraries.
 
 ```sh
-cargo run --release -- --demo                 # built-in phantom, no data needed
-cargo run --release -- anat+orig.HEAD         # AFNI dataset
-cargo run --release -- T1.nii.gz func.nii.gz  # NIfTI; first file is the underlay, second the overlay
+cargo run -p afniru --release -- --demo                 # built-in phantom, no data needed
+cargo run -p afniru --release -- anat+orig.HEAD         # AFNI dataset
+cargo run -p afniru --release -- T1.nii.gz func.nii.gz  # NIfTI; first file is the underlay, second the overlay
 ```
 
 You can also use File ▸ Open…, or drop a file on the window.
@@ -157,7 +156,7 @@ format with every setting at its default. The theme follows macOS unless
 ## Development
 
 ```sh
-cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
+cargo fmt -p afniru && cargo clippy -p afniru --all-targets -- -D warnings && cargo test -p afniru
 ```
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and

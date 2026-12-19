@@ -143,5 +143,5 @@ Large or non-public files stay in `sumaru/testing/`:
 Tests that use them call `common::reference(..)` and are skipped unless you set:
 
 ```sh
-AFNI_IO_REFERENCE_DIR=../sumaru/testing cargo test
+AFNI_IO_REFERENCE_DIR=../../apps/sumaru/testing cargo test
 ```

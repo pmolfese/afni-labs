@@ -73,14 +73,12 @@ Sphinx site locally or connect it to Read the Docs.
 
 ## Install
 
-Sumaru is currently built from source and requires Rust and Cargo.
+Build from the AFNI Rust workspace root using Rust 1.99 or newer.
 
 To add Sumaru to your existing AFNI installation:
 
 ```bash
-git clone https://github.com/pmolfese/sumaru
-cd sumaru
-cargo build --release
+cargo build -p sumaru --locked --release
 cp target/release/sumaru ~/abin
 ```
 
@@ -94,10 +92,10 @@ On a Mac with Xcode tools and a Developer ID Application certificate/private key
 run:
 
 ```bash
-./scripts/release.sh                       # Universal: Intel + Apple Silicon
-./scripts/release.sh arm64                 # Apple Silicon only
-./scripts/release.sh x86_64                # Intel only
-./scripts/release.sh --notarize            # Universal, signed and notarized
+./apps/sumaru/scripts/release.sh                       # Universal: Intel + Apple Silicon
+./apps/sumaru/scripts/release.sh arm64                 # Apple Silicon only
+./apps/sumaru/scripts/release.sh x86_64                # Intel only
+./apps/sumaru/scripts/release.sh --notarize            # Universal, signed and notarized
 ```
 
 The script builds with Cargo, signs with hardened runtime and a secure timestamp,
@@ -114,7 +112,7 @@ Signing alone does not notarize a release. `--notarize` uploads the ZIP to Apple
 and requires an `Accepted` result before publishing the output. Standalone binaries
 and ZIP archives cannot have notarization tickets stapled to them, so Gatekeeper
 needs online ticket lookup. Test the downloaded release on both architectures
-before distribution. Run `./scripts/release.sh --help` for all options.
+before distribution. Run `./apps/sumaru/scripts/release.sh --help` for all options.
 
 ### Running Sumaru
 
@@ -130,15 +128,15 @@ You can also run the release build directly from the repository with
 `./target/release/sumaru`.
 
 Alternatively, run through Cargo from the repository while experimenting.
-Replace `sumaru` in any example with `cargo run --release --`, keeping the
+Replace `sumaru` in any example with `cargo run -p sumaru --release --`, keeping the
 same arguments:
 
 ```sh
-cargo run --release
-cargo run --release -- --surface /path/to/surface.gii
+cargo run -p sumaru --release
+cargo run -p sumaru --release -- --surface /path/to/surface.gii
 ```
 
-Use `cargo run --` instead if you prefer a debug build.
+Use `cargo run -p sumaru --` instead if you prefer a debug build.
 
 ## A Look at the Interface
 
@@ -718,9 +716,9 @@ the completed-work ledger.
 - `Cargo.toml` defines the `sumaru` package, Rust edition/toolchain floor,
   dependencies, and lint policy. This is where core libraries like `gifti-rs`,
   `nifti`, `winit`, `wgpu`, `egui`, `rfd`, `clap`, and `glam` are wired in.
-- `Cargo.lock` records exact dependency versions so rebuilds use the same crate
+- The workspace `Cargo.lock` records exact dependency versions so rebuilds use the same crate
   graph.
-- `.cargo/config.toml` defines local Cargo aliases such as `cargo check-all`,
+- The workspace `.cargo/config.toml` defines local Cargo aliases such as `cargo check-all`,
   `cargo surface`, and `cargo inspect`.
 - `.gitignore` keeps Cargo build output in `target/` out of version control.
 - `README.md` is the project-facing quickstart: scope, commands, controls,
@@ -846,11 +844,11 @@ Launch a dedicated alignment workspace with a four-quadrant view (coronal,
 sagittal, axial and 3D) and a resizable controls sidebar in one window:
 
 ```sh
-cargo run --release -- align --fixed anat.nii.gz --moving epi_reference.nii.gz
+cargo run -p sumaru --release -- align --fixed anat.nii.gz --moving epi_reference.nii.gz
 # Empty workspace; open or drop volumes:
-cargo run --release -- align
+cargo run -p sumaru --release -- align
 # Select a zero-based EPI frame explicitly:
-cargo run --release -- align --fixed anat.nii.gz --moving epi.nii.gz --moving-frame 3
+cargo run -p sumaru --release -- align --fixed anat.nii.gz --moving epi.nii.gz --moving-frame 3
 ```
 
 NIfTI and AFNI HEAD/BRIK inputs are supported. Frame zero is the default; a

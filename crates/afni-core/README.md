@@ -3,11 +3,10 @@
 File-neutral data models and algorithms for AFNI/SUMA tools: what decoded data
 *means*: statistics and p-values, FDR q-values, color maps, thresholds, clusters,
 and regions of interest. It is shared by the
-[`sumaru`](https://github.com/pmolfese/sumaru) surface viewer, a future 2D slice
-viewer (`afniru`), command-line tools, and tests.
+[`sumaru`](../../apps/sumaru) surface viewer, the [afniru](../../apps/afniru) volume viewer, command-line tools, and tests.
 
 Reading and writing files is **not** done here: that is
-[`afni-io`](https://github.com/pmolfese/afni-io). The dependency points one way,
+[`afni-io`](../afni-io). The dependency points one way,
 `afni-io` -> `afni-core`, and a test enforces that `afni-core` contains no file
 parsing, GUI, GPU, socket, or process-launching code.
 
@@ -415,7 +414,7 @@ AFNI_CORE_LIVE=1 cargo test  # also replay cases against AFNI on PATH
 ```
 
 Some conformance tests need data files that live in `afni-io`'s test fixtures
-(`afni-io/tests/data/`); those tests run in the `afni-io` repository, which depends
+(`afni-io/tests/data/`); those tests run in the `afni-io` package, which depends
 on this crate. Regenerating a reference needs AFNI (and for some, its source
 tree):
 
@@ -434,20 +433,11 @@ tests/data/regenerate_surface_refs.sh        # SurfaceMetrics / SurfMeasures / S
 cargo run --release --example cluster_bench  # clustering timings
 ```
 
-## Building next to afni-io
+## Workspace builds
 
-`afni-core` builds on its own. `afni-io` currently depends on it by relative
-path (`afni-core = { path = "../afni-core" }`), so to build or test `afni-io`,
-keep both repositories checked out side by side:
-
-```text
-afni_rust/
-  afni-core/
-  afni-io/
-```
-
-(A cloned `afni-io` alone will not build until that dependency is changed to a
-git or registry dependency; see the roadmap discovery log.)
+From the workspace root, run `cargo test -p afni-core` to test this library
+or `cargo test -p afni-core -p afni-io` to exercise both libraries together.
+Cargo uses the source in this checkout for both packages.
 
 ## License
 

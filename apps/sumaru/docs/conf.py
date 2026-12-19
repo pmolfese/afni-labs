@@ -16,7 +16,7 @@ source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 root_doc = "index"
 exclude_patterns = [
     "_build", ".venv", "requirements.txt", "images/README.md",
-    "COMPLETED.md", "ROADMAP.md", "EGUI_CONTROLLER_REFERENCE.md",
+    "COMPLETED.md", "ROADMAP.md", "EGUI_CONTROLLER_REFERENCE.md", "alignment-mask-findings.md",
 ]
 myst_heading_anchors = 4
 html_theme = "sphinx_rtd_theme"

@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/afni-core",
+    "crates/afni-io",
+    "apps/afni-drive",
+    "apps/afniru",
+    "apps/sumaru",
+]
+exclude = ["apps/afniru/mockups/ui_mockup"]
+
+[workspace.package]
+repository = "https://github.com/pmolfese/afni-rust"
+
+[workspace.dependencies]
+afni-core = { path = "crates/afni-core", version = "0.1.0" }
+afni-io = { path = "crates/afni-io", version = "0.1.0" }
+
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+egui = "0.36.2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.17"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev.package.afniru]
+opt-level = 2

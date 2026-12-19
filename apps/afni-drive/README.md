@@ -27,19 +27,14 @@ dropped.
 
 ## Build
 
-The manifest pins `afni-io` to a Git commit from its `main` branch. For local
-co-development, this checkout has an ignored `.cargo/config.toml` path override
-that uses the sibling `../afni-io` checkout without changing the publishable
-manifest or lockfile. The pin must be advanced after the new `drive_afni` and
-`plugout` modules land on `afni-io` main; until then this new frontend requires
-the sibling override:
+From the workspace root, build both executables with the local
+[`afni-io`](../../crates/afni-io) package and its `talk` feature.
 
 ```sh
-cargo build --release --bins
+cargo build --locked --release -p afni-drive --bins
 ```
 
-The executables are `target/release/afni-drive` and
-`target/release/suma-drive`. The crate is an independent repository, while
+Cargo writes `target/release/afni-drive` and `target/release/suma-drive`.
 `afni-io` owns reusable protocol and file-format behavior. This crate supplies
 target selection, outer command-line and environment handling, ordered
 execution, prompting, output behavior, and process-facing policy.
@@ -121,7 +116,7 @@ The Rust-driver variant of the Sumaru FATCAT harness accepts a development
 binary through `SUMA_DRIVE_BIN` (and retains `DRIVESUMA_BIN` as a fallback):
 
 ```tcsh
-setenv SUMA_DRIVE_BIN "/path/to/afni-drive/target/release/suma-drive"
+setenv SUMA_DRIVE_BIN "/path/to/afni-rust/target/release/suma-drive"
 ```
 
 ## Compatibility policy

@@ -5,7 +5,7 @@ Native Rust readers and writers for the file formats used by
 
 Everything is parsed in pure Rust — no AFNI binaries are invoked. The NIfTI and
 GIfTI readers are owned in-crate (their own binary header, XML, and Base64
-code); the only dependencies are
+code); the dependencies are [`afni-core`](../afni-core),
 [`thiserror`](https://crates.io/crates/thiserror) and
 [`flate2`](https://crates.io/crates/flate2) (gzip, pure-Rust backend).
 
@@ -15,7 +15,7 @@ the Rust operation corresponding to `THD_*`, `DSET_*`, `NI_*`, and `SUMA_*`
 names. It also records naming questions to settle before 1.0.
 The cross-crate audit of covered and missing AFNI `thd_*.[ch]` operations lives
 in
-[`afni-core/docs/THD_LIBRARY_COVERAGE.md`](https://github.com/pmolfese/afni-core/blob/main/docs/THD_LIBRARY_COVERAGE.md).
+[`afni-core/docs/THD_LIBRARY_COVERAGE.md`](../afni-core/docs/THD_LIBRARY_COVERAGE.md).
 
 ## Supported formats
 
@@ -455,7 +455,7 @@ in ASCII/Base64/GZipBase64 form and `example4d.nii.gz`).
 
 `afni-io` decodes and encodes files; what the decoded data *means* (p-values,
 FDR q-values, color maps, thresholds) is in
-[`afni-core`](https://github.com/pmolfese/afni-core), which this crate depends on.
+[`afni-core`](../afni-core), which this crate depends on.
 The `adapt` module converts decoded files into core types: `NimlDataset`,
 `Gifti`, `Volume` and `OneD` become an `afni_core::dataset::Dataset`, label tables
 become core label tables, and a core dataset can be written back through a
@@ -473,34 +473,18 @@ round-trips the comment-wrapped AFNI header, while
 observation map, run boundaries, timing, and stimulus ranges. Unknown header
 attributes and the generating command line remain in `XmatExtras`.
 
-The two crates are separate repositories. `Cargo.toml` fetches `afni-core` from
-GitHub (tracking `main` for now; it will move to tagged releases), so a fresh
-clone of `afni-io` builds on its own.
-
-### Building against a local `afni-core`
-
-To edit both crates together, check them out side by side and create a
-git-ignored `.cargo/config.toml` in `afni-io` that patches the git dependency to
-the sibling checkout:
-
-```toml
-[patch."https://github.com/pmolfese/afni-core"]
-afni-core = { path = "../afni-core" }
-```
-
-```text
-afni_rust/
-  afni-core/
-  afni-io/
-```
+Both packages are in the [same workspace](../../README.md). Cargo builds
+against the local [afni-core](../afni-core) sources automatically.
 
 ## Testing
+
+Run from `crates/afni-io`.
 
 ```sh
 cargo test                  # unit tests + committed fixtures
 cargo test --features talk  # also the AFNI/SUMA talk protocol (`afni_io::talk`)
 cargo test -- --ignored     # known gaps, each labelled with its roadmap phase
-AFNI_IO_REFERENCE_DIR=../sumaru/testing cargo test   # also large/private files
+AFNI_IO_REFERENCE_DIR=../../apps/sumaru/testing cargo test   # also large/private files
 ```
 
 The integration tests check the readers against AFNI's own output for the same

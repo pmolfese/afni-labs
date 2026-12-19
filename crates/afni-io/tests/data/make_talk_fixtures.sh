@@ -40,7 +40,7 @@ list np_too_small AFNI_PORT_OFFSET=1023
 list bloc_wins    AFNI_PORT_BLOC=3 AFNI_PORT_OFFSET=3000
 list first_port   AFNI_NIML_FIRST_PORT=4000
 
-rec="${SUMARU_NIML_RECORDING:-$here/../../../sumaru/testing/afni_niml/basic_func.nimlrec.gz}"
+rec="${SUMARU_NIML_RECORDING:-$here/../../../../apps/sumaru/testing/afni_niml/basic_func.nimlrec.gz}"
 if [ -f "$rec" ]; then
 python3 - "$rec" "$out" <<'PY'
 import binascii, gzip, re, sys

@@ -7,7 +7,7 @@ lazy loading, and a writer. `afni-io` instead returns owned values, uses
 
 The cross-crate inventory of covered and missing AFNI `thd_*.[ch]` operations
 is maintained in
-[`afni-core/docs/THD_LIBRARY_COVERAGE.md`](https://github.com/pmolfese/afni-core/blob/main/docs/THD_LIBRARY_COVERAGE.md).
+[`afni-core/docs/THD_LIBRARY_COVERAGE.md`](../../afni-core/docs/THD_LIBRARY_COVERAGE.md).
 
 The tables include every public module and every public *callable family*.
 Mechanical accessors such as `len`, `is_empty`, `get`, `attributes`, and enum

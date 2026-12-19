@@ -1,0 +1,6 @@
+[alias]
+check-all = "check --workspace --all-targets --all-features"
+fmt-all = "fmt --all"
+inspect = "run -p sumaru -- inspect"
+surface = "run -p sumaru -- -i"
+test-all = "test --workspace --all-targets --all-features"

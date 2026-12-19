@@ -1,8 +1,8 @@
 # Development
 
-Clone the repository and use the Rust version required by `Cargo.toml`.
+Use Rust 1.99 or newer from the workspace root.
 Linux GUI builds need the native development libraries installed by
-[the CircleCI configuration](https://github.com/pmolfese/sumaru/blob/main/.circleci/config.yml).
+[the CircleCI configuration](https://github.com/pmolfese/afni-rust/blob/main/.circleci/config.yml).
 
 ```{include} ../README.md
 :start-after: "## Development with Cargo"
@@ -24,7 +24,7 @@ Tests requiring external datasets are explicitly ignored by default.
 ## Rust API documentation
 
 ```sh
-cargo doc --no-deps --open
+cargo doc -p sumaru --no-deps --open
 ```
 
 The Read the Docs site is the user guide. Rust API documentation is built

@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: scripts/release.sh [universal|arm64|x86_64] [--notarize]
+Usage: apps/sumaru/scripts/release.sh [universal|arm64|x86_64] [--notarize]
 
 Default: universal (native Intel and Apple Silicon in one executable).
 Outputs: target/distribution/<architecture>/sumaru and sumaru-macos-<architecture>.zip
@@ -89,12 +89,12 @@ case "$ARCH" in
 esac
 
 # Explicit target-dir keeps artifact paths predictable despite Cargo configuration.
-CARGO_OUTPUT="$ROOT_DIR/target"
+CARGO_OUTPUT="$ROOT_DIR/../../target"
 INPUTS=()
 for target in "${TARGETS[@]}"; do
     log "Building $target"
     rustup target add --toolchain "$TOOLCHAIN" "$target"
-    rustup run "$TOOLCHAIN" cargo build --release --locked --bin sumaru --target "$target" --target-dir "$CARGO_OUTPUT"
+    rustup run "$TOOLCHAIN" cargo build --release --locked -p sumaru --bin sumaru --target "$target" --target-dir "$CARGO_OUTPUT"
     INPUTS+=("$CARGO_OUTPUT/$target/release/sumaru")
 done
 
