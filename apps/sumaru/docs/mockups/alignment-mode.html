@@ -1,0 +1,165 @@
+<div id="sumaru-align-concept" aria-label="Sumaru alignment mode concept">
+<style>
+#sumaru-align-concept{--surface:light-dark(#f4f4f5,#232426);--chrome:light-dark(#e5e6e8,#303134);--ink:light-dark(#202327,#eceef0);--muted:light-dark(#5a6068,#aeb4be);--line:light-dark(#c6cad0,#454a53);--accent:light-dark(#9c5c09,#e7ae58);font:13px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:var(--ink);width:100%;color-scheme:light dark}
+#sumaru-align-concept *{box-sizing:border-box}
+#sumaru-align-concept .desktop{display:grid;grid-template-columns:minmax(0,1fr) 266px;gap:14px;align-items:start}
+#sumaru-align-concept .views{display:grid;gap:14px;min-width:0}
+#sumaru-align-concept .window{border:1px solid var(--line);border-radius:9px;background:var(--surface);overflow:hidden;min-width:0}
+#sumaru-align-concept .titlebar{padding:10px 12px;background:var(--chrome);display:flex;align-items:center;gap:10px;font-weight:500;min-height:38px}
+#sumaru-align-concept .dots{color:var(--muted);letter-spacing:2px;font-size:11px}
+#sumaru-align-concept .menubar{display:flex;flex-wrap:wrap;gap:17px;padding:7px 12px;border-bottom:1px solid var(--line);color:var(--muted);font-size:12px}
+#sumaru-align-concept .toolbar{padding:8px 10px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+#sumaru-align-concept button,#sumaru-align-concept select{font:inherit;color:var(--ink);background:var(--chrome);border:1px solid var(--line);border-radius:5px;padding:6px 9px;min-width:0}
+#sumaru-align-concept button[aria-pressed=true]{background:var(--ink);color:var(--surface)}
+#sumaru-align-concept button:disabled{opacity:.5}
+#sumaru-align-concept .stage{position:relative;background:#080b10;height:272px;touch-action:none}
+#sumaru-align-concept canvas{display:block;width:100%;height:100%;object-fit:contain}
+#sumaru-align-concept .stage canvas{cursor:grab}
+#sumaru-align-concept .legend{position:absolute;left:12px;top:11px;color:#d9dfe8;display:flex;gap:14px;flex-wrap:wrap;font-size:11px;pointer-events:none}
+#sumaru-align-concept .key{display:inline-block;width:8px;height:8px;margin-right:5px;background:#bac6d8;border-radius:2px}
+#sumaru-align-concept .key.epi{background:#efae4e}
+#sumaru-align-concept .hint{position:absolute;left:12px;bottom:10px;color:#bcc4d0;font-size:11px;pointer-events:none}
+#sumaru-align-concept .foot{padding:8px 11px;border-top:1px solid var(--line);font-size:11px;color:var(--muted);display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap}
+#sumaru-align-concept .slices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line)}
+#sumaru-align-concept .slice{position:relative;background:#080b10;color:#dfe6f0;min-width:0}
+#sumaru-align-concept .slice-head{padding:8px 9px;font-size:12px;display:flex;justify-content:space-between}
+#sumaru-align-concept .slice-image{height:174px;position:relative}
+#sumaru-align-concept .orient{position:absolute;color:#a3b4ca;font-size:11px;pointer-events:none}
+#sumaru-align-concept .left{left:7px;top:50%}#sumaru-align-concept .right{right:7px;top:50%}#sumaru-align-concept .top{top:3px;left:50%}#sumaru-align-concept .bottom{bottom:3px;left:50%}
+#sumaru-align-concept .control{padding:12px;display:grid;gap:13px}
+#sumaru-align-concept .section{display:grid;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+#sumaru-align-concept .section:last-child{border:0;padding:0}
+#sumaru-align-concept .section-title{font-weight:500;font-size:12px;color:var(--muted)}
+#sumaru-align-concept .dataset{display:flex;justify-content:space-between;gap:8px;align-items:center}
+#sumaru-align-concept .dataset small{display:block;color:var(--muted);font-size:11px;margin-top:4px}
+#sumaru-align-concept .tag{font-size:11px;color:var(--muted)}
+#sumaru-align-concept .epi-name{color:var(--accent)}
+#sumaru-align-concept .slider-label{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px}
+#sumaru-align-concept output{font-variant-numeric:tabular-nums}
+#sumaru-align-concept input[type=range]{width:100%;accent-color:var(--accent);margin:0;min-height:20px}
+#sumaru-align-concept .row{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+#sumaru-align-concept .note{color:var(--muted);font-size:11px;line-height:1.5}
+#sumaru-align-concept .wide{width:100%}
+#sumaru-align-concept .status{font-size:12px;line-height:1.5;min-height:36px}
+#sumaru-align-concept .check{display:flex;gap:7px;align-items:center;font-size:12px}
+@media(max-width:750px){#sumaru-align-concept .desktop{grid-template-columns:1fr}#sumaru-align-concept .control{grid-template-columns:repeat(2,minmax(0,1fr))}#sumaru-align-concept .slice-image{height:190px}}
+@media(max-width:450px){#sumaru-align-concept .slices,#sumaru-align-concept .control{grid-template-columns:1fr}#sumaru-align-concept .slice-image{height:230px}#sumaru-align-concept .stage{height:270px}}
+</style>
+<div class="desktop">
+<div class="views">
+<section class="window" aria-label="3D alignment window">
+<div class="titlebar"><span class="dots" aria-hidden="true">● ● ●</span>sumaru align · 3D alignment</div>
+<div class="menubar"><span>File</span><span>View</span><span>Controllers</span><span>Alignment</span></div>
+<div class="toolbar"><button type="button" data-tool="move" aria-pressed="true">Translate EPI</button><button type="button" data-tool="rotate" aria-pressed="false">Rotate EPI</button><span class="tag">Rigid · anatomy locked</span></div>
+<div class="stage"><canvas id="align-volume" width="360" height="240" aria-label="Schematic ray-cast anatomy and EPI slab; drag to adjust moving EPI"></canvas><div class="legend"><span><span class="key"></span>Fixed anatomy</span><span><span class="key epi"></span>Moving EPI</span></div><div class="hint">Drag EPI · use sliders for precise placement</div></div>
+<div class="foot"><span>Volume rendering · independent opacity</span><span>Schematic data · concept preview</span></div>
+</section>
+<section class="window" aria-label="Linked axial sagittal and coronal slice window">
+<div class="titlebar"><span class="dots" aria-hidden="true">● ● ●</span>sumaru align · linked slices</div>
+<div class="toolbar"><label for="align-display">Display</label><select id="align-display"><option value="blend">Anatomy + EPI blend</option><option value="edge">EPI edges</option><option value="checker">Checkerboard</option></select><span class="tag">Radiological · linked crosshair</span></div>
+<div class="slices">
+<div class="slice"><div class="slice-head"><span>Axial</span><span>S +20 mm</span></div><div class="slice-image"><canvas id="align-axial" width="180" height="180" aria-label="Axial anatomical slice with moving EPI"></canvas><span class="orient left">R</span><span class="orient right">L</span><span class="orient top">A</span><span class="orient bottom">P</span></div></div>
+<div class="slice"><div class="slice-head"><span>Sagittal</span><span>R 0 mm</span></div><div class="slice-image"><canvas id="align-sagittal" width="180" height="180" aria-label="Sagittal anatomical slice with moving EPI"></canvas><span class="orient left">A</span><span class="orient right">P</span><span class="orient top">S</span><span class="orient bottom">I</span></div></div>
+<div class="slice"><div class="slice-head"><span>Coronal</span><span>A 0 mm</span></div><div class="slice-image"><canvas id="align-coronal" width="180" height="180" aria-label="Coronal anatomical slice with moving EPI"></canvas><span class="orient left">R</span><span class="orient right">L</span><span class="orient top">S</span><span class="orient bottom">I</span></div></div>
+</div>
+<div class="foot"><span>One placement shared by all views</span><span>Outside EPI coverage stays transparent</span></div>
+</section>
+</div>
+<section class="window" aria-label="Alignment controller window">
+<div class="titlebar"><span class="dots" aria-hidden="true">● ● ●</span>Alignment controller</div>
+<div class="control">
+<div class="section"><div class="section-title">VOLUMES</div><div class="dataset"><div>anat_T1w.nii.gz<small>Fixed · whole brain</small></div><span class="tag">Locked</span></div><div class="dataset"><div class="epi-name">epi_slab_ref.nii.gz<small>Moving · partial coverage</small></div><span class="tag">Selected</span></div></div>
+<div class="section"><div class="section-title">MANUAL PLACEMENT · 6 DOF</div><label class="slider-label" for="align-x">Shift toward R <output id="align-x-value"></output></label><input id="align-x" type="range" min="-30" max="30" step="1" value="16"><label class="slider-label" for="align-z">Shift toward S <output id="align-z-value"></output></label><input id="align-z" type="range" min="-30" max="30" step="1" value="14"><label class="slider-label" for="align-angle">Rotate about A <output id="align-angle-value"></output></label><input id="align-angle" type="range" min="-25" max="25" step="1" value="12"><div class="note">Other three axes held at zero in this concept.</div><button type="button" id="align-reset">Reset placement</button></div>
+<div class="section"><div class="section-title">3D APPEARANCE</div><label class="slider-label" for="align-opacity">Anatomy opacity <output id="align-opacity-value"></output></label><input id="align-opacity" type="range" min="5" max="95" step="5" value="35"><label class="check"><input id="align-show" type="checkbox" checked>Show moving EPI</label></div>
+<div class="section"><div class="section-title">REFINE FROM CURRENT PLACEMENT</div><label for="align-cost">Cost function</label><select id="align-cost"><option>LPC+ZZ · AFNI backend</option><option>NMI · planned native backend</option></select><div class="note">Rigid · local search · valid slab support<br>Keep manual start · no recentering</div><button type="button" id="align-refine" class="wide">Preview refinement (demo)</button><div id="align-status" class="status" aria-live="polite">Manual placement · ready for refinement</div><div class="row"><button type="button" id="align-accept" disabled>Accept</button><button type="button" id="align-reject" disabled>Reject</button></div><div class="note">Simulated result only. No registration is run.</div></div>
+</div>
+</section>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('sumaru-align-concept');
+const byId=id=>root.querySelector('#'+id);
+const saved=globalThis.openai?.widgetState?.privateContent;
+const state={x:16,z:14,angle:12,opacity:35,show:true,mode:'blend',tool:'move',...(saved||{})};
+let candidate=false,seed=null,scheduled=false;
+const volume=byId('align-volume'),ctx=volume.getContext('2d');
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function brain(x,y,z){
+ const r=x*x/.48+y*y/.76+z*z/.71;
+ if(r>1)return 0;
+ const groove=Math.sin(27*x+3*Math.sin(9*z)+2*Math.sin(7*y))*Math.sin(23*y+2*Math.sin(11*z));
+ const cortex=r>.63;
+ let d=cortex?.40+.20*groove:.67+.06*Math.sin(12*x+7*y);
+ if(Math.abs(x)<.022&&z>-.4)d*=.30;
+ if((Math.pow((Math.abs(x)-.12)/.085,2)+Math.pow(y/.28,2)+Math.pow((z-.04)/.15,2))<1)d=.09;
+ return Math.max(.025,d)*Math.min(1,(1-r)*35);
+}
+function epi(x,y,z){
+ x-=state.x/100;z-=state.z/100;
+ const a=state.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a),xx=c*x-s*z,zz=s*x+c*z;
+ if(zz<.06||zz>.42)return 0;
+ const d=brain(xx,y,zz);
+ return d>0?.78-.55*d:0;
+}
+function drawVolume(){
+ const w=volume.width,h=volume.height,img=ctx.createImageData(w,h),out=img.data;
+ for(let py=0;py<h;py++)for(let px=0;px<w;px++){
+ const u=(px-w/2)/(h*.42),v=(py-h/2)/(h*.42);
+ let rr=8,gg=11,bb=16,alpha=0;
+ for(let k=0;k<58&&alpha<.985;k++){
+ const d=1.2-k*.043,x=.86*u+.5*d,y=-.5*u+.86*d,z=-v+.13*d;
+ const b=brain(x,y,z),e=state.show?epi(x,y,z):0;
+ if(b>0){const a=b*.067*state.opacity/35*(1-alpha);rr+=a*(166+70*b);gg+=a*(179+60*b);bb+=a*(196+45*b);alpha+=a;}
+ if(e>0){const a=e*.18*(1-alpha);rr+=a*239;gg+=a*(131+70*e);bb+=a*58;alpha+=a;}
+ }
+ const i=(py*w+px)*4;out[i]=rr;out[i+1]=gg;out[i+2]=bb;out[i+3]=255;
+ }
+ ctx.putImageData(img,0,0);
+ // A world-position cue, distinct from the opacity-dependent rendering.
+ const gx=w/2+state.x*1.3,gy=h/2-23-state.z*.95;
+ ctx.save();ctx.strokeStyle='#ffd18a';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(gx-13,gy);ctx.lineTo(gx+13,gy);ctx.moveTo(gx,gy-13);ctx.lineTo(gx,gy+13);ctx.stroke();ctx.restore();
+}
+function drawSlice(name){
+ const canvas=byId('align-'+name),c=canvas.getContext('2d'),w=canvas.width,h=canvas.height,im=c.createImageData(w,h);
+ for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+ const u=-(i-w/2)/(w*.44),v=-(j-h/2)/(h*.44);
+ let x,y,z;
+ if(name==='axial'){x=u;y=v;z=.20;}else if(name==='sagittal'){x=0;y=u;z=v;}else{x=u;y=0;z=v;}
+ const b=brain(x,y,z),e=state.show?epi(x,y,z):0;
+ let r=8+b*245,g=11+b*242,bl=16+b*238;
+ if(e>0){
+ const edge=Math.abs(e-epi(x+.018,y,z))>.11||Math.abs(e-epi(x,y+.018,z+.018))>.11;
+ if(state.mode==='blend'){r=r*.48+e*245*.85;g=g*.48+e*165*.85;bl=bl*.48+e*58*.85;}
+ if(state.mode==='edge'&&edge){r=242;g=180;bl=75;}
+ if(state.mode==='checker'&&(Math.floor(i/18)+Math.floor(j/18))%2===0){r=e*240;g=e*183;bl=e*95;}
+ }
+ const n=(j*w+i)*4;im.data[n]=r;im.data[n+1]=g;im.data[n+2]=bl;im.data[n+3]=255;
+ }
+ c.putImageData(im,0,0);c.strokeStyle='#94bdd080';c.lineWidth=.7;c.beginPath();c.moveTo(w/2,0);c.lineTo(w/2,h);const cy=name==='axial'?h/2:h/2-.20*h*.44;c.moveTo(0,cy);c.lineTo(w,cy);c.stroke();
+}
+function draw(){scheduled=false;drawVolume();['axial','sagittal','coronal'].forEach(drawSlice);}
+function render(){
+ ['x','z','angle','opacity'].forEach(k=>{byId('align-'+k).value=state[k];byId('align-'+k+'-value').textContent=state[k]+(k==='angle'?'°':k==='opacity'?'%':' mm');});
+ byId('align-show').checked=state.show;byId('align-display').value=state.mode;
+ root.querySelectorAll('[data-tool]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.tool===state.tool)));
+ if(!scheduled){scheduled=true;requestAnimationFrame(draw);}
+}
+function save(){globalThis.openai?.setWidgetState?.({modelContent:{concept:'Three-window sumaru align mode',placement:{right_mm:state.x,superior_mm:state.z,rotation_about_A_deg:state.angle}},privateContent:state})?.catch(()=>{});}
+function manual(){candidate=false;byId('align-accept').disabled=true;byId('align-reject').disabled=true;byId('align-status').textContent='Manual placement · ready for refinement';render();save();}
+['x','z','angle','opacity'].forEach(k=>byId('align-'+k).addEventListener('input',e=>{state[k]=+e.target.value;k==='opacity'?(render(),save()):manual();}));
+byId('align-show').addEventListener('change',e=>{state.show=e.target.checked;render();save();});
+byId('align-display').addEventListener('change',e=>{state.mode=e.target.value;render();save();});
+root.querySelectorAll('[data-tool]').forEach(el=>el.addEventListener('click',()=>{state.tool=el.dataset.tool;render();save();}));
+byId('align-reset').addEventListener('click',()=>{Object.assign(state,{x:16,z:14,angle:12});manual();});
+byId('align-refine').addEventListener('click',()=>{if(!candidate)seed={x:state.x,z:state.z,angle:state.angle};Object.assign(state,{x:0,z:0,angle:0});candidate=true;byId('align-status').textContent='Demo candidate · compare in all three slices';byId('align-accept').disabled=false;byId('align-reject').disabled=false;render();});
+byId('align-accept').addEventListener('click',()=>{candidate=false;byId('align-status').textContent='Demo placement accepted · no files changed';byId('align-accept').disabled=true;byId('align-reject').disabled=true;save();});
+byId('align-reject').addEventListener('click',()=>{if(seed)Object.assign(state,seed);manual();});
+let drag=null;
+volume.addEventListener('pointerdown',e=>{drag={px:e.clientX,py:e.clientY,x:state.x,z:state.z,a:state.angle};volume.setPointerCapture(e.pointerId);});
+volume.addEventListener('pointermove',e=>{if(!drag)return;const scale=360/volume.getBoundingClientRect().width;if(state.tool==='rotate'){state.angle=Math.round(clamp(drag.a+(e.clientX-drag.px)*scale*.25,-25,25));}else{state.x=Math.round(clamp(drag.x+(e.clientX-drag.px)*scale*.4,-30,30));state.z=Math.round(clamp(drag.z-(e.clientY-drag.py)*scale*.4,-30,30));}manual();});
+volume.addEventListener('pointerup',()=>{drag=null;});volume.addEventListener('pointercancel',()=>{drag=null;});
+window.addEventListener('openai:set_globals',e=>{const s=e.detail?.globals?.widgetState?.privateContent;if(s){Object.assign(state,s);render();}});
+render();
+})();
+</script>
+</div>
