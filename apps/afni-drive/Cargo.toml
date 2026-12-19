@@ -1,0 +1,26 @@
+[package]
+name = "afni-drive"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A unified Rust command driver for AFNI, afniru, SUMA, and Sumaru."
+license = "CC0-1.0"
+keywords = ["afni", "suma", "niml", "neuroimaging"]
+categories = ["command-line-utilities", "science"]
+default-run = "afni-drive"
+
+[[bin]]
+name = "afni-drive"
+path = "src/main.rs"
+
+[[bin]]
+name = "suma-drive"
+path = "src/bin/suma-drive.rs"
+
+[dependencies]
+afni-io = { git = "https://github.com/pmolfese/afni-io", rev = "5889b3f4c0dbb4bfd1aec3793a6b387a1ed36f15", features = ["talk"] }
+rfd = "0.17"
+thiserror = "2"
+
+[lints.rust]
+unsafe_code = "forbid"
