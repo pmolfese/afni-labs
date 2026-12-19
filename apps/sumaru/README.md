@@ -73,7 +73,7 @@ Sphinx site locally or connect it to Read the Docs.
 
 ## Install
 
-Build from the AFNI Rust workspace root using Rust 1.99 or newer.
+Build from the AFNI Labs workspace root using Rust 1.99 or newer.
 
 To add Sumaru to your existing AFNI installation:
 
@@ -768,8 +768,8 @@ the completed-work ledger.
   ASCII/binary parser and serializer, label tables, and low-level text/number
   helpers), `io/gifti.rs` (GIFTI dataset loading and NIFTI-intent → column-role
   mapping), and `io/roi.rs` (`.niml.roi` read/write and the side/drawing-type
-  code mappers). Callers keep using `crate::io::*`; the facade is the migration
-  seam toward the external `afni_rust` crate (see `docs/ROADMAP.md`).
+  code mappers). Callers can keep using `crate::io::*` as individual readers move
+  to the shared [afni-io](../../crates/afni-io) crate (see `docs/ROADMAP.md`).
 - `src/volume.rs` loads a NIfTI volume into a dense scalar grid plus the
   voxel↔world transform (`VolumeSpace`) and intensity range, ready for the
   `--volume` slice-plane renderer.

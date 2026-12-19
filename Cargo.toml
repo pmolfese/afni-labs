@@ -10,7 +10,7 @@ members = [
 exclude = ["apps/afniru/mockups/ui_mockup"]
 
 [workspace.package]
-repository = "https://github.com/pmolfese/afni-rust"
+repository = "https://github.com/pmolfese/afni-labs"
 
 [workspace.dependencies]
 afni-core = { path = "crates/afni-core", version = "0.1.0" }

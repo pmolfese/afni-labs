@@ -24,8 +24,7 @@ AFNI, SUMA, SUMAvista, and `sumaru`.
   multi-surface `.spec` sessions, malformed files, and recorded AFNI/SUMA
   message examples.
 - [ ] Cross-check file semantics against AFNI C code, SUMAvista Python,
-  MATLAB readers where useful, and the external
-  `/Users/molfesepj/Documents/Programming/afni_rust` crate before hardening
+  MATLAB readers where useful, and the shared `afni-io` crate before hardening
   public APIs.
 
 ### FATCAT Driver Compatibility
@@ -119,19 +118,19 @@ AFNI, SUMA, SUMAvista, and `sumaru`.
 - [ ] Keep compatibility code at the edges so the internal surface, dataset,
   overlay, ROI, and scene models remain file-neutral.
 
-### Move Toward `afni_rust`
+### Move Toward `afni-io`
 
 - [x] Split `sumaru`'s `io.rs` into topical submodules (`io/niml`, `io/gifti`,
   `io/roi`) behind a thin `crate::io` re-export facade. This is the migration
   seam: callers keep using `crate::io::*` while the implementation can later be
-  swapped for `afni_rust` one reader at a time.
-- [ ] Review `/Users/molfesepj/Documents/Programming/afni_rust` for existing
+  swapped for `afni-io` one reader at a time.
+- [ ] Review `crates/afni-io` for existing
   format models, parser/writer APIs, error types, fixture strategy, and places
   where `sumaru` and the crate disagree.
-- [ ] **Parity milestone — verify `afni_rust` matches `sumaru`'s behavior before
+- [ ] **Parity milestone — verify `afni-io` matches `sumaru`'s behavior before
   adopting it.** This gates the whole migration; do it reader-by-reader, lowest
   risk first (GIFTI/ROI), NIML last.
-  - [ ] Run `afni_rust`'s parsers against `sumaru`'s existing golden fixtures
+  - [ ] Run `afni-io`'s parsers against `sumaru`'s existing golden fixtures
     (`tests/afni_niml_recordings.rs`, the `io` unit-test samples, and the
     `local_reference_files` set) and diff the decoded structures.
   - [ ] Reconcile every divergence: binary byte-order, label-table dedup, ROI
@@ -140,11 +139,11 @@ AFNI, SUMA, SUMAvista, and `sumaru`.
     a shared fixture, so parity can't silently regress during migration.
 - [ ] Decide the boundary between `sumaru`'s canonical runtime models and
   reusable AFNI/SUMA I/O crate models.
-- [ ] Add adapter traits so `sumaru` can swap local parsers for `afni_rust`
+- [ ] Add adapter traits so `sumaru` can swap local parsers for `afni-io`
   readers/writers without changing viewer or analysis code.
 - [ ] Move stable NIML, spec, dataset, ROI, and future AFNI volume I/O into
-  `afni_rust` once APIs and fixtures are stable enough to share.
-- [ ] Move the **NIML communication layer** into `afni_rust` so future Rust AFNI
+  `afni-io` once APIs and fixtures are stable enough to share.
+- [ ] Move the **NIML communication layer** into `afni-io` so future Rust AFNI
   programs can talk NIML without depending on `sumaru`. Keep the boundary clean:
   - Crate owns the reusable, transport-level pieces: the NIML element model
     (already present), the SUMA/AFNI message catalog, wire framing, and a
@@ -155,7 +154,7 @@ AFNI, SUMA, SUMAvista, and `sumaru`.
   - This is also the foundation the *Linked Sumaru Sessions* work reuses: the
     AFNI link and the future sumaru-to-sumaru link share one crate-level client.
 - [ ] Keep shared fixtures and golden summaries aligned between `sumaru`,
-  `afni_rust`, AFNI/SUMA, and SUMAvista.
+  `afni-io`, AFNI/SUMA, and SUMAvista.
 
 ## Shared Controller And Command State
 

@@ -41,4 +41,4 @@ documentation
 license
 ```
 
-Source code and issue reports: [pmolfese/afni-rust on GitHub](https://github.com/pmolfese/afni-rust).
+Source code and issue reports: [pmolfese/afni-labs on GitHub](https://github.com/pmolfese/afni-labs).

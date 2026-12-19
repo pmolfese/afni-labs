@@ -116,7 +116,7 @@ The Rust-driver variant of the Sumaru FATCAT harness accepts a development
 binary through `SUMA_DRIVE_BIN` (and retains `DRIVESUMA_BIN` as a fallback):
 
 ```tcsh
-setenv SUMA_DRIVE_BIN "/path/to/afni-rust/target/release/suma-drive"
+setenv SUMA_DRIVE_BIN "/path/to/afni-labs/target/release/suma-drive"
 ```
 
 ## Compatibility policy

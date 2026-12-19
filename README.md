@@ -1,4 +1,4 @@
-# AFNI Rust
+# AFNI Labs
 
 One Cargo workspace for AFNI and SUMA file formats, analysis, interactive
 viewers and command-line control. All five packages build from this checkout.

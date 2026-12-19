@@ -43,7 +43,7 @@ files outside the documentation tree.
 After these files are pushed to GitHub:
 
 1. Sign in to [Read the Docs](https://app.readthedocs.org/).
-2. Import the `pmolfese/afni-rust` repository through the GitHub integration.
+2. Import the `pmolfese/afni-labs` repository through the GitHub integration.
 3. Use the root `.readthedocs.yaml` configuration.
 4. Select the branch containing this configuration for the first build. Once
    merged, use `main` as the default branch.
