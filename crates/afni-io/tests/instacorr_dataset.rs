@@ -29,7 +29,10 @@ fn seed_correlation_on_a_real_time_series_file() {
         ..InstaCorrOptions::default()
     };
     let prepared = prepare_dataset(ds, &options).unwrap();
-    assert_eq!((prepared.row_count(), prepared.sample_count()), (42, 40));
+    assert_eq!(
+        (prepared.row_count(), prepared.time_point_count()),
+        (42, 40)
+    );
 
     // Seed on node 5: its own group correlates strongly, the other weakly.
     let c = prepared.correlate_row(5).unwrap();

@@ -71,7 +71,7 @@ use crate::graph::{GraphBucket, MatrixShape, NodeRow};
 use crate::head::{AttributeValue, Header};
 use crate::labels::{LabelEntry, LabelTable};
 use crate::nifti::{
-    Nifti, NiftiExtension, NiftiHeader, NiftiVersion, NiftiWriteOptions, ECODE_AFNI,
+    encode_qform, Nifti, NiftiExtension, NiftiHeader, NiftiVersion, NiftiWriteOptions, ECODE_AFNI,
 };
 use crate::niml::{NimlElement, NumericMatrix};
 use crate::onedee::OneD;
@@ -709,7 +709,8 @@ pub fn gifti_to_core_with(
 ///
 /// The original header is a template, not an instruction to reproduce stale
 /// dimensions, scaling, datatype, or transforms. Those structural fields are
-/// regenerated from the edited dataset. Slice acquisition fields, descriptive
+/// regenerated from the edited dataset. A differently coded secondary qform
+/// is retained on an unchanged spatial grid. Slice acquisition fields, descriptive
 /// text, and arbitrary extensions are retained.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NiftiMetadata {
@@ -1139,26 +1140,15 @@ impl VolumeFrameWriter {
                 if let Some(entry) = &options.history_entry {
                     afni_header.append_history(entry);
                 }
-                let header = streaming_nifti_header(&spec, options.nifti_version)?;
-                let extensions = spec
-                    .metadata
-                    .nifti
-                    .as_ref()
-                    .map(|metadata| {
-                        metadata
-                            .extensions
-                            .iter()
-                            .filter(|extension| extension.code != ECODE_AFNI)
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let mut nifti = Nifti {
-                    header,
-                    extensions,
-                    data: TypedArray::Float32(Vec::new()),
-                };
-                nifti.set_afni_header(&afni_header);
+                let header = output_nifti_header(
+                    &spec.grid,
+                    spec.frame_count,
+                    spec.time_axis.as_ref().map(|axis| (axis.step, axis.origin)),
+                    spec.stats[0].as_ref(),
+                    &spec.metadata,
+                    options.nifti_version,
+                );
+                let nifti = output_nifti(header, &spec.metadata, afni_header, Vec::new());
                 writer
                     .write_all(&nifti.to_bytes())
                     .map_err(|source| Error::Io {
@@ -1381,22 +1371,43 @@ fn validate_nifti_dimensions(spec: &VolumeWriteSpec, version: NiftiVersion) -> R
     Ok(())
 }
 
-fn streaming_nifti_header(spec: &VolumeWriteSpec, version: NiftiVersion) -> Result<NiftiHeader> {
-    validate_nifti_dimensions(spec, version)?;
-    let dimensions = spec.grid.dimensions;
-    let ras = spec.grid.ijk_to_ras;
-    let source = spec
-        .metadata
-        .nifti
-        .as_ref()
-        .map(|metadata| &metadata.header);
+// Follow AFNI's space_to_NIFTI_code for named spaces. A +tlrc view alone
+// can represent many templates, so avoid claiming a specific atlas.
+fn afni_space_code(header: Option<&Header>) -> i32 {
+    let space = header
+        .and_then(|h| h.string("TEMPLATE_SPACE"))
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
+    match space.as_str() {
+        "TLRC" | "TALAIRACH" => 3,
+        "MNI" | "MNI152" | "MNI_152" => 4,
+        "" if header.and_then(Header::view) == Some(View::Tlrc) => 5,
+        "" | "ORIG" | "ACPC" => 1,
+        _ => 5,
+    }
+}
+
+// Shared by the frame writer and the loaded volume path. Both write
+// unscaled f32 samples and use the output grid for all spatial fields.
+fn output_nifti_header(
+    grid: &GridSpec,
+    frame_count: usize,
+    time: Option<(f64, f64)>,
+    stat: Option<&StatSpec>,
+    metadata: &VolumeMetadata,
+    version: NiftiVersion,
+) -> NiftiHeader {
+    let dimensions = grid.dimensions;
+    let ras = grid.ijk_to_ras;
+    let source = metadata.nifti.as_ref().map(|m| &m.header);
     let same_slice_grid = source.is_some_and(|header| {
         header.dim[1].max(0) as usize == dimensions[0]
             && header.dim[2].max(0) as usize == dimensions[1]
             && header.dim[3].max(0) as usize == dimensions[2]
     });
     let mut dim = [1_i64; 8];
-    dim[0] = if spec.frame_count > 1 || spec.time_axis.is_some() {
+    dim[0] = if frame_count > 1 || time.is_some() {
         4
     } else {
         3
@@ -1404,14 +1415,36 @@ fn streaming_nifti_header(spec: &VolumeWriteSpec, version: NiftiVersion) -> Resu
     dim[1] = dimensions[0] as i64;
     dim[2] = dimensions[1] as i64;
     dim[3] = dimensions[2] as i64;
-    dim[4] = spec.frame_count as i64;
+    dim[4] = frame_count as i64;
     let mut pixdim = [0.0_f64; 8];
-    pixdim[0] = 1.0;
-    for axis in 0..3 {
-        pixdim[axis + 1] = (0..3).map(|row| ras[row][axis].powi(2)).sum::<f64>().sqrt();
-    }
-    if let Some(axis) = &spec.time_axis {
-        pixdim[4] = axis.step;
+    let sform_code = source
+        .and_then(|h| {
+            [h.sform_code, h.qform_code]
+                .into_iter()
+                .find(|&code| code > 0)
+        })
+        .unwrap_or_else(|| afni_space_code(metadata.afni_header.as_ref()));
+
+    // A separately coded reference (e.g. scanner qform + MNI sform) has
+    // its own translation, zooms and handedness. It only applies to the
+    // original voxel grid. Otherwise generate both from the current affine.
+    let separate = source.filter(|h| {
+        same_slice_grid
+            && h.sform_code > 0
+            && h.qform_code > 0
+            && h.qform_code != h.sform_code
+            && h.affine() == ras
+    });
+    let qras = separate.and_then(NiftiHeader::qform_affine).unwrap_or(ras);
+    let quaternion = encode_qform(&qras, &mut pixdim);
+    let qform_code = if quaternion.is_some() {
+        separate.map_or(sform_code, |h| h.qform_code)
+    } else {
+        0 // shear: only the full sform describes this grid
+    };
+    let [quatern_b, quatern_c, quatern_d] = quaternion.unwrap_or([0.0; 3]);
+    if let Some((step, _)) = time {
+        pixdim[4] = step;
     }
     let spatial_units = source
         .map(|header| header.xyzt_units & 0x07)
@@ -1442,13 +1475,13 @@ fn streaming_nifti_header(spec: &VolumeWriteSpec, version: NiftiVersion) -> Resu
         slice_code: source
             .filter(|_| same_slice_grid)
             .map_or(0, |header| header.slice_code),
-        xyzt_units: spatial_units | if spec.time_axis.is_some() { 8 } else { 0 },
+        xyzt_units: spatial_units | if time.is_some() { 8 } else { 0 },
         cal_max: 0.0,
         cal_min: 0.0,
         slice_duration: source.filter(|_| same_slice_grid).map_or(0.0, |header| {
             header.slice_duration * nifti_seconds_per_time_unit(header)
         }),
-        toffset: spec.time_axis.as_ref().map_or(0.0, |axis| axis.origin),
+        toffset: time.map_or(0.0, |(_, origin)| origin),
         descrip: source
             .map(|header| header.descrip.clone())
             .filter(|text| !text.is_empty())
@@ -1456,14 +1489,14 @@ fn streaming_nifti_header(spec: &VolumeWriteSpec, version: NiftiVersion) -> Resu
         aux_file: source
             .map(|header| header.aux_file.clone())
             .unwrap_or_default(),
-        qform_code: 0,
-        sform_code: 1,
-        quatern_b: 0.0,
-        quatern_c: 0.0,
-        quatern_d: 0.0,
-        qoffset_x: ras[0][3],
-        qoffset_y: ras[1][3],
-        qoffset_z: ras[2][3],
+        qform_code,
+        sform_code,
+        quatern_b,
+        quatern_c,
+        quatern_d,
+        qoffset_x: qras[0][3],
+        qoffset_y: qras[1][3],
+        qoffset_z: qras[2][3],
         srow_x: ras[0],
         srow_y: ras[1],
         srow_z: ras[2],
@@ -1476,8 +1509,8 @@ fn streaming_nifti_header(spec: &VolumeWriteSpec, version: NiftiVersion) -> Resu
             NiftiVersion::Nifti2 => "n+2".into(),
         },
     };
-    if spec.frame_count == 1 {
-        if let Some(stat) = &spec.stats[0] {
+    if frame_count == 1 {
+        if let Some(stat) = stat {
             header.intent_code = stat.kind.code() as i32;
             for (destination, source) in [
                 &mut header.intent_p1,
@@ -1492,7 +1525,51 @@ fn streaming_nifti_header(spec: &VolumeWriteSpec, version: NiftiVersion) -> Resu
             header.intent_name = stat.kind.name().into();
         }
     }
-    Ok(header)
+    header
+}
+
+// BrikBuilder initializes new headers to ORIG. Avoid attaching a scanner
+// label to a template sform in the regenerated AFNI extension.
+fn output_nifti(
+    header: NiftiHeader,
+    metadata: &VolumeMetadata,
+    mut afni: Header,
+    values: Vec<f32>,
+) -> Nifti {
+    let source = metadata.afni_header.as_ref();
+    let space = source
+        .filter(|_| afni_space_code(source) == header.sform_code)
+        .and_then(|h| h.string("TEMPLATE_SPACE"))
+        .or(match header.sform_code {
+            1 => Some("ORIG"),
+            3 => Some("TLRC"),
+            4 => Some("MNI"),
+            _ => None,
+        });
+    if let Some(space) = space {
+        afni.set("TEMPLATE_SPACE", AttributeValue::String(space.into()));
+    } else {
+        afni.remove("TEMPLATE_SPACE");
+    }
+    if matches!(header.sform_code, 3..=5) {
+        let mut scene = afni.ints("SCENE_DATA").unwrap_or(&[0, 11, 1]).to_vec();
+        scene[0] = View::Tlrc as i64;
+        afni.set("SCENE_DATA", AttributeValue::Int(scene));
+    }
+    let extensions = metadata
+        .nifti
+        .iter()
+        .flat_map(|m| &m.extensions)
+        .filter(|extension| extension.code != ECODE_AFNI)
+        .cloned()
+        .collect();
+    let mut nifti = Nifti {
+        header,
+        extensions,
+        data: TypedArray::Float32(values),
+    };
+    nifti.set_afni_header(&afni);
+    nifti
 }
 
 fn afni_stream_targets(
@@ -2075,6 +2152,10 @@ impl VolumeDataset {
     /// AFNI's parameter convention for correlation); a multi-frame bucket
     /// needs the extension because NIfTI has only one intent for the whole
     /// file.
+    ///
+    /// The sform carries the full grid. Orthogonal axes also get a qform
+    /// with the same origin. A separately coded source qform is preserved
+    /// on an unchanged grid. For exact header control use [`Nifti::write`].
     pub fn to_nifti(&self, version: NiftiVersion) -> Result<Nifti> {
         // `to_brik(Float)` is the single checked path that already converts a
         // dense core volume, rebuilds storage-dependent metadata, and merges
@@ -2110,28 +2191,6 @@ impl VolumeDataset {
             );
         }
 
-        let ras = *domain
-            .affine()
-            .ok_or_else(|| Error::missing("volume-domain affine"))?;
-        let mut dim = [1_i64; 8];
-        let time_step = self.dataset.time_step_seconds();
-        dim[0] = if nvols > 1 || time_step.is_some() {
-            4
-        } else {
-            3
-        };
-        dim[1] = dimensions[0] as i64;
-        dim[2] = dimensions[1] as i64;
-        dim[3] = dimensions[2] as i64;
-        dim[4] = nvols as i64;
-        let mut pixdim = [0.0_f64; 8];
-        pixdim[0] = 1.0;
-        for axis in 0..3 {
-            pixdim[axis + 1] = (0..3).map(|row| ras[row][axis].powi(2)).sum::<f64>().sqrt();
-        }
-        if let Some(step) = time_step {
-            pixdim[4] = step;
-        }
         let finite_range = values
             .iter()
             .copied()
@@ -2143,121 +2202,22 @@ impl VolumeDataset {
                 })
             });
         let (cal_min, cal_max) = finite_range.unwrap_or((0.0, 0.0));
-        let source_nifti = self
-            .metadata
-            .nifti
-            .as_ref()
-            .map(|metadata| &metadata.header);
-        let same_slice_grid = source_nifti.is_some_and(|header| {
-            header.dim[1].max(0) as usize == dimensions[0]
-                && header.dim[2].max(0) as usize == dimensions[1]
-                && header.dim[3].max(0) as usize == dimensions[2]
-        });
-        let source_space_units = source_nifti
-            .map(|header| header.xyzt_units & 0x07)
-            .filter(|units| *units != 0)
-            .unwrap_or(2);
-        let mut header = NiftiHeader {
+        let time = self
+            .dataset
+            .time_step_seconds()
+            .map(|step| (step, self.dataset.time_start_seconds().unwrap_or(0.0)));
+        let mut header = output_nifti_header(
+            &dataset_grid(&self.dataset, "output")?,
+            nvols,
+            time,
+            self.dataset.columns()[0].stat(),
+            &self.metadata,
             version,
-            little_endian: true,
-            dim,
-            intent_p1: 0.0,
-            intent_p2: 0.0,
-            intent_p3: 0.0,
-            intent_code: 0,
-            datatype: DataType::Float32.code(),
-            bitpix: i32::from(DataType::Float32.bitpix()),
-            slice_start: source_nifti
-                .filter(|_| same_slice_grid)
-                .map_or(0, |header| header.slice_start),
-            pixdim,
-            vox_offset: 0,
-            scl_slope: 0.0,
-            scl_inter: 0.0,
-            slice_end: source_nifti
-                .filter(|_| same_slice_grid)
-                .map_or(dimensions[2].saturating_sub(1) as i64, |header| {
-                    header.slice_end
-                }),
-            slice_code: source_nifti
-                .filter(|_| same_slice_grid)
-                .map_or(0, |header| header.slice_code),
-            // NIFTI_UNITS_MM, plus NIFTI_UNITS_SEC for a true time axis.
-            xyzt_units: source_space_units | if time_step.is_some() { 8 } else { 0 },
-            cal_max: f64::from(cal_max),
-            cal_min: f64::from(cal_min),
-            slice_duration: source_nifti
-                .filter(|_| same_slice_grid)
-                .map_or(0.0, |header| {
-                    header.slice_duration * nifti_seconds_per_time_unit(header)
-                }),
-            toffset: time_step
-                .and(self.dataset.time_start_seconds())
-                .unwrap_or(0.0),
-            descrip: source_nifti
-                .map(|header| header.descrip.clone())
-                .filter(|text| !text.is_empty())
-                .unwrap_or_else(|| "written by afni-io".into()),
-            aux_file: source_nifti
-                .map(|header| header.aux_file.clone())
-                .unwrap_or_default(),
-            qform_code: 0,
-            sform_code: 1,
-            quatern_b: 0.0,
-            quatern_c: 0.0,
-            quatern_d: 0.0,
-            qoffset_x: ras[0][3],
-            qoffset_y: ras[1][3],
-            qoffset_z: ras[2][3],
-            srow_x: ras[0],
-            srow_y: ras[1],
-            srow_z: ras[2],
-            intent_name: String::new(),
-            dim_info: source_nifti
-                .filter(|_| same_slice_grid)
-                .map_or(0, |header| header.dim_info),
-            magic: match version {
-                NiftiVersion::Nifti1 => "n+1".into(),
-                NiftiVersion::Nifti2 => "n+2".into(),
-            },
-        };
-        if nvols == 1 {
-            if let Some(stat) = self.dataset.columns()[0].stat() {
-                header.intent_code = stat.kind.code() as i32;
-                for (destination, source) in [
-                    &mut header.intent_p1,
-                    &mut header.intent_p2,
-                    &mut header.intent_p3,
-                ]
-                .into_iter()
-                .zip(stat.params.iter().copied())
-                {
-                    *destination = source;
-                }
-                header.intent_name = stat.kind.name().into();
-            }
-        }
+        );
+        header.cal_min = f64::from(cal_min);
+        header.cal_max = f64::from(cal_max);
 
-        let extensions = self
-            .metadata
-            .nifti
-            .as_ref()
-            .map(|metadata| {
-                metadata
-                    .extensions
-                    .iter()
-                    .filter(|extension| extension.code != ECODE_AFNI)
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut nifti = Nifti {
-            header,
-            extensions,
-            data: TypedArray::Float32(values),
-        };
-        nifti.set_afni_header(&brik.header);
-        Ok(nifti)
+        Ok(output_nifti(header, &self.metadata, brik.header, values))
     }
 
     /// Write AFNI or NIfTI output, inferring the format from `path`.

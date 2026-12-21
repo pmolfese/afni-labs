@@ -54,6 +54,8 @@ fn centered_sums(x: &[f64], y: &[f64]) -> (f64, f64, f64) {
 ///
 /// Returns zero for fewer than two samples or when either input is constant,
 /// following AFNI.
+#[doc(alias = "THD_pearson_corr")]
+#[doc(alias = "THD_pearson_corrd")]
 pub fn pearson(x: &[f64], y: &[f64]) -> Result<f64> {
     validate_pair(x, y)?;
     if x.len() < 2 {
@@ -68,6 +70,7 @@ pub fn pearson(x: &[f64], y: &[f64]) -> Result<f64> {
 }
 
 /// Sample covariance with denominator `n - 1` (`THD_covariance`).
+#[doc(alias = "THD_covariance")]
 pub fn covariance(x: &[f64], y: &[f64]) -> Result<f64> {
     validate_pair(x, y)?;
     if x.len() < 2 {
@@ -82,6 +85,8 @@ pub fn covariance(x: &[f64], y: &[f64]) -> Result<f64> {
 /// Weights must be finite and nonnegative and must have a positive sum. The
 /// nonnegative check is an intentional safety improvement over the C routine,
 /// which accepts weights that can make its square root invalid.
+#[doc(alias = "THD_pearson_corr_wt")]
+#[doc(alias = "THD_pearson_corrd_wt")]
 pub fn weighted_pearson(x: &[f64], y: &[f64], weights: &[f64]) -> Result<f64> {
     validate_pair(x, y)?;
     if weights.len() != x.len() {
@@ -131,6 +136,8 @@ pub fn weighted_pearson(x: &[f64], y: &[f64], weights: &[f64]) -> Result<f64> {
 
 /// Pearson correlation of `x` and `y` after adjusting each for `control`
 /// (`THD_pearson_partial_corrd`).
+#[doc(alias = "THD_pearson_partial_corr")]
+#[doc(alias = "THD_pearson_partial_corrd")]
 pub fn partial_pearson(x: &[f64], y: &[f64], control: &[f64]) -> Result<f64> {
     if control.len() != x.len() {
         return Err(Error::LengthMismatch {
@@ -186,6 +193,9 @@ fn normalized_dot(x: &[f64], y: &[f64]) -> f64 {
 
 /// Spearman rank correlation with average ranks for ties
 /// (`THD_spearman_corr_nd`).
+#[doc(alias = "THD_spearman_corr")]
+#[doc(alias = "THD_spearman_corr_nd")]
+#[doc(alias = "THD_spearman_corr_dble")]
 pub fn spearman(x: &[f64], y: &[f64]) -> Result<f64> {
     validate_pair(x, y)?;
     pearson(&ranks(x), &ranks(y))
@@ -196,6 +206,7 @@ pub fn spearman(x: &[f64], y: &[f64]) -> Result<f64> {
 /// `quantiles` replaces AFNI's process-global `THD_quantile_corr_setup`
 /// setting and must be in `2..=99`. For short inputs AFNI automatically falls
 /// back to ordinary Spearman ranks; this function preserves that rule.
+#[doc(alias = "THD_quantile_corr")]
 pub fn quantile(x: &[f64], y: &[f64], quantiles: usize) -> Result<f64> {
     validate_pair(x, y)?;
     if !(2..=99).contains(&quantiles) {
@@ -256,6 +267,7 @@ pub fn tictactoe(x: &[f64], y: &[f64]) -> Result<f64> {
 /// This direct pair-counting implementation uses `O(n²)` time and constant
 /// auxiliary storage. That is a useful tradeoff for small slice APIs; a later
 /// dataset-scale implementation can add AFNI's `O(n log n)` merge-count path.
+#[doc(alias = "THD_ktaub_corr")]
 pub fn kendall_tau_b(x: &[f64], y: &[f64]) -> Result<f64> {
     validate_pair(x, y)?;
     if x.len() < 2 {
@@ -293,6 +305,7 @@ pub fn kendall_tau_b(x: &[f64], y: &[f64]) -> Result<f64> {
 }
 
 /// Rank-based quadrant correlation (`THD_quadrant_corr`).
+#[doc(alias = "THD_quadrant_corr")]
 pub fn quadrant(x: &[f64], y: &[f64]) -> Result<f64> {
     validate_pair(x, y)?;
     if x.len() < 2 {
@@ -326,6 +339,7 @@ pub enum DistanceMetric {
 }
 
 /// Distance between equal-length slices (`THD_distance`).
+#[doc(alias = "THD_distance")]
 pub fn distance(x: &[f64], y: &[f64], metric: DistanceMetric) -> Result<f64> {
     validate_pair(x, y)?;
     let sum = x

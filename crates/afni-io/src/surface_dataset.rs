@@ -122,6 +122,64 @@ impl SurfaceDatasetReader {
         })
     }
 
+    // Resolve against the original columns before changing either representation.
+    pub(crate) fn select_columns(&mut self, indices: &[usize]) -> Result<()> {
+        self.dataset = self
+            .dataset
+            .select_columns(indices)
+            .map_err(|e| Error::invalid(e.to_string()))?;
+        match &mut self.source {
+            SurfaceDatasetSource::Niml(extras) => {
+                let header = &mut extras.attributes;
+                header.select_indexed_attributes(indices);
+                for name in ["COLMS_LABS", "COLMS_TYPE", "COLMS_RANGE", "COLMS_STATSYM"] {
+                    if let Some(list) = header.string(name) {
+                        let entries: Vec<_> = list.split(';').collect();
+                        let selected = indices
+                            .iter()
+                            .map(|&i| entries.get(i).copied().unwrap_or(""))
+                            .collect::<Vec<_>>()
+                            .join(";")
+                            + ";";
+                        header.set(name, crate::head::AttributeValue::String(selected));
+                    }
+                }
+            }
+            SurfaceDatasetSource::Gifti(gifti) => {
+                use crate::gifti::intent::{NODE_INDEX, POINTSET, TRIANGLE};
+                let (mut geometry, columns): (Vec<_>, Vec<_>) = gifti
+                    .data_arrays
+                    .drain(..)
+                    .partition(|a| matches!(a.intent, NODE_INDEX | POINTSET | TRIANGLE));
+                geometry.extend(indices.iter().map(|&i| columns[i].clone()));
+                gifti.data_arrays = geometry;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn write_selected(&self, path: &Path) -> Result<()> {
+        use std::io::Write;
+        let name = path.to_string_lossy().to_ascii_lowercase();
+        let text = match &self.source {
+            SurfaceDatasetSource::Niml(_) if name.ends_with(".niml.dset") => {
+                self.niml_envelope().expect("NIML source").to_niml()?.to_niml_string()?
+            }
+            SurfaceDatasetSource::Gifti(g) if name.ends_with(".gii") || name.ends_with(".gii.dset") =>
+                g.to_xml_string(),
+            _ => return Err(Error::unsupported("write a node dataset in its original format (.niml.dset or uncompressed .gii/.gii.dset)")),
+        };
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(text.as_bytes()))
+            .map_err(|source| Error::Io {
+                path: path.to_owned(),
+                source,
+            })
+    }
+
     /// Input path used to open this dataset.
     pub fn path(&self) -> &Path {
         &self.path

@@ -360,6 +360,7 @@ impl VolumeReader {
     ///
     /// This remains memory-bounded to one frame. For compressed inputs it may
     /// be substantially slower than sequential frame processing.
+    #[doc(alias = "THD_extract_series")]
     pub fn voxel_series(&mut self, index: usize) -> Result<Vec<f32>> {
         if index >= self.voxels() {
             return Err(Error::invalid(format!(
@@ -485,6 +486,7 @@ fn select_header_metadata(
     }
     header.set_brick_labels(labels)?;
     header.set_brick_stats(stats)?;
+    header.select_indexed_attributes(selected);
 
     if let Some(mut axis) = time_axis {
         if selected.len() > 1 {
@@ -722,6 +724,7 @@ impl VolumeMask {
     }
 
     /// Number of selected voxels.
+    #[doc(alias = "THD_countmask")]
     pub fn count(&self) -> usize {
         self.values.iter().filter(|&&value| value).count()
     }
@@ -983,6 +986,7 @@ impl Volume {
 
     /// Copy the scaled time series at flat voxel `index` into a reusable
     /// caller-owned buffer.
+    #[doc(alias = "THD_extract_array")]
     pub fn voxel_series_into(&self, index: usize, output: &mut [f32]) -> Result<()> {
         if index >= self.voxels() {
             return Err(Error::invalid(format!(

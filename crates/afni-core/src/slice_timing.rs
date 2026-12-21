@@ -407,6 +407,7 @@ pub fn slice_time_correct_frames(
 /// `f64`, retain their labels and roles, and discard value-derived metadata.
 /// Non-temporal columns are preserved unchanged. The returned time origin is
 /// the resolved reference offset, matching modern `3dTshift` output metadata.
+#[doc(alias = "THD_dataset_tshift")]
 pub fn slice_time_correct_dataset(
     dataset: &Dataset,
     slice_offsets_seconds: &[f64],

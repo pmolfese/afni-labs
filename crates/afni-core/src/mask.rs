@@ -149,6 +149,7 @@ impl SampleMask {
     }
 
     /// Number of selected samples.
+    #[doc(alias = "THD_countmask")]
     pub fn count(&self) -> usize {
         self.values.iter().filter(|&&selected| selected).count()
     }

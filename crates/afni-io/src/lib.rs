@@ -9,13 +9,13 @@
 //! |--------|--------|--------------------|
 //! | [`aff12`] | AFNI spatial affine transforms | `.aff12.1D` |
 //! | [`niml`] | NIML element trees (ASCII and binary) | `.niml`, `.niml.asc` |
-//! | [`dset`] | Surface datasets (`AFNI_dataset`) | `.niml.dset` |
+//! | [`dset`] | Shared dataset reader and raw NIML node data | `.HEAD`, `.nii`, `.niml.dset`, `.gii` |
 //! | [`roi`]  | Drawn surface ROIs (`Node_ROI`) | `.niml.roi` |
 //! | [`labels`] | Label tables | `.niml.lt`, `.niml.cmap` |
 //! | [`graph`] | FATCAT/SUMA network datasets (`Graph_Bucket`) | `.niml.dset` |
 //! | [`tract`] | FATCAT tract networks (`TAYLOR_TRACT_DATUM`) | `.niml.tract` |
 //! | [`brik`] | AFNI volume datasets (`.HEAD`/`.BRIK` pair) | `.HEAD` + `.BRIK`/`.BRIK.gz` |
-//! | [`volume`] | AFNI or NIfTI volumes through one API | any of the above |
+//! | [`volume`] | AFNI or NIfTI volumes through one API | `.HEAD`, `.BRIK`, `.nii`, `.nii.gz` |
 //! | [`spec`] | SUMA surface spec files | `.spec` |
 //! | [`surface`] | FreeSurfer/SUMA ASCII surfaces | `.asc` |
 //! | [`surface_io`] | Unified SUMA surface mesh loading | GIfTI, FreeSurfer, 1D/Vec, OBJ, PLY, STL, MNI, BV, SureFit, BYU, DX, IV |
@@ -39,11 +39,10 @@
 //! # Quick start
 //!
 //! ```no_run
-//! use afni_io::surface_dataset::SurfaceDatasetReader;
+//! use afni_io::dset::DatasetReader;
 //!
-//! let reader = SurfaceDatasetReader::open("lh.thickness.niml.dset")?;
-//! let dset = reader.dataset();
-//! println!("{} stored nodes x {} columns", dset.row_count(), dset.columns().len());
+//! let dset = DatasetReader::open("lh.thickness.niml.dset")?.load()?;
+//! println!("{} stored rows x {} columns", dset.nvox(), dset.nvals());
 //! # Ok::<(), afni_io::Error>(())
 //! ```
 //!
@@ -114,7 +113,9 @@ pub mod prelude {
         AfniPaths, BrickData, Brik, BrikBuilder, BrikReader, BrikType, BrikWriteOptions,
         ScaledValues, StoragePolicy, SubBrick,
     };
-    pub use crate::dset::{ColumnRange, NimlDataset};
+    pub use crate::dset::{
+        ColumnRange, DatasetReadOptions, DatasetReader, LoadedDataset, NimlDataset,
+    };
     pub use crate::error::{Error, Result};
     pub use crate::geometry::{Mat44, Orientation, TimeAxis, TimeUnits, View};
     pub use crate::gifti::{DataArray, Gifti};

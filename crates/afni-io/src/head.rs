@@ -337,6 +337,7 @@ impl Header {
     }
 
     /// Number of sub-bricks (`DATASET_RANK[1]`), defaulting to 1.
+    #[doc(alias = "DSET_NVALS")]
     pub fn nvals(&self) -> usize {
         self.rank()
             .map(|r| r[1].max(0) as usize)
@@ -413,6 +414,7 @@ impl Header {
     /// (unscaled) when the attribute is missing or too short, as in
     /// `thd_initdblk.c`. AFNI multiplies by any non-zero factor, including a
     /// negative one.
+    #[doc(alias = "DSET_BRICK_FACTOR")]
     pub fn brick_factor(&self, p: usize) -> f64 {
         self.floats("BRICK_FLOAT_FACS")
             .and_then(|facs| facs.get(p).copied())
@@ -670,6 +672,37 @@ impl Header {
     pub fn set_value_label_table(&mut self, table: &crate::labels::LabelTable) {
         let text = crate::niml::serialize(&[table.to_value_label_dtable()]);
         self.set("VALUE_LABEL_DTABLE", AttributeValue::String(text));
+    }
+
+    // THD_setup_mastery remaps indexed attributes by source sub-brick.
+    // Snapshot before changing any destination so swaps and repeats work.
+    pub(crate) fn select_indexed_attributes(&mut self, selected: &[usize]) {
+        for prefix in ["FDRCURVE_", "MDFCURVE_", "UNIQUE_VALS_"] {
+            let mut source = std::collections::HashMap::new();
+            self.attributes.retain(|attr| {
+                let Some(suffix) = attr.name.strip_prefix(prefix) else {
+                    return true;
+                };
+                if suffix.len() >= 6 && suffix.bytes().all(|b| b.is_ascii_digit()) {
+                    if let Ok(index) = suffix.parse::<usize>() {
+                        source.insert(index, attr.value.clone());
+                        return false;
+                    }
+                }
+                true
+            });
+            if source.is_empty() {
+                continue;
+            }
+            for (iv, index) in selected.iter().enumerate() {
+                if let Some(value) = source.get(index) {
+                    self.attributes.push(Attribute {
+                        name: format!("{prefix}{iv:06}"),
+                        value: value.clone(),
+                    });
+                }
+            }
+        }
     }
 
     /// The FDR curve for sub-brick `p` (`FDRCURVE_%06d`), if present.

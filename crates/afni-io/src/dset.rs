@@ -1,4 +1,8 @@
-//! Surface datasets: the `AFNI_dataset` NIML group written as `.niml.dset`.
+//! Open volume and node data with [`DatasetReader`]. For raw surface
+//! attributes use [`NimlDataset`].
+//!
+//! # Surface datasets
+//! A `.niml.dset` file contains an `AFNI_dataset` NIML group.
 //!
 //! A SUMA surface dataset stores one value per (surface node, column). The
 //! NIML group contains:
@@ -19,6 +23,9 @@
 //! entry *c* belongs to column *c*, and an empty entry stays empty.
 //!
 //! References: `afni/src/suma_datasets.c`, `afni/src/matlab/afni_niml_*.m`.
+
+mod reader;
+pub use reader::{DatasetReadOptions, DatasetReader, LoadedDataset};
 
 use std::collections::BTreeMap;
 use std::path::Path;

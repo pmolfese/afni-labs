@@ -129,7 +129,23 @@ arithmetic (named in the test). Set `AFNI_CORE_LIVE=1` to re-run the live ones.
 | M-11 | DEVIATION | Extremes ties go to the first-discovered node. | Lowest node number. | Test data avoid exact ties. | — |
 | M-12 | DEVIATION | SurfClust applies both size limits. | Same (`min_area` and `min_nodes` both). | sumaru used only one metric. | — |
 
-## 7. Volume clustering (`volume_cluster.rs`)
+## 7. Volume clustering and sampling (`volume_cluster.rs`, `sampling.rs`)
+
+`VolumeSampler` follows the limits in `mri_genalign_util.c` for finite
+fractional IJK. Each coordinate from −0.499 to size − 0.501 inclusive
+is accepted. AFNI's float operations determine the precise cutoffs.
+Outside that range the fill value defaults to zero. Rust keeps the fill
+value local to each sampler and rejects non-finite input coordinates.
+The C routines use a process-wide fill value. Voxel intensities retain
+IEEE floating-point behavior.
+
+The live probe in `tests/data/ga_sampling.c` checks 65,680 points against
+`GA_interp_NN` and `GA_interp_linear`, including a singleton k dimension.
+Compile it against AFNI, set `AFNI_GA_PROBE` to that executable and run
+`cargo test --test sampling_conformance -- --include-ignored --nocapture`.
+Nearest values must match exactly. The trilinear test allows 0.00003
+absolute error on this fixture for compiler-dependent rounding.
+
 
 | ID | Kind | AFNI / SUMA | afni-core | Effect / Checked | Owner |
 |----|------|-------------|-----------|------------------|-------|

@@ -12,10 +12,33 @@ code); the dependencies are [`afni-core`](../afni-core),
 If you know AFNI's C API, use the
 [`afni-io` to AFNI/SUMA C API crosswalk](docs/AFNI_C_API_CROSSWALK.md) to find
 the Rust operation corresponding to `THD_*`, `DSET_*`, `NI_*`, and `SUMA_*`
-names. It also records naming questions to settle before 1.0.
+names. It also records the shared dataset naming decisions.
 The cross-crate audit of covered and missing AFNI `thd_*.[ch]` operations lives
 in
 [`afni-core/docs/THD_LIBRARY_COVERAGE.md`](../afni-core/docs/THD_LIBRARY_COVERAGE.md).
+
+## Porting a dataset loop
+
+Start with `DatasetReader` for the file-based subset of `THD_open_dataset`.
+The same loop reads HEAD/BRIK, NIfTI, NIML node data and GIfTI node data.
+
+```rust
+use afni_io::prelude::*;
+
+fn inspect(name: &str) -> Result<()> {
+    let ds = DatasetReader::open(name)?.load()?;
+    for iv in 0..ds.nvals() {
+        let values = ds.extract_float_brick(iv)?;
+        println!("{:?} has {} rows", ds.brick_label(iv), values.len());
+    }
+    Ok(())
+}
+```
+
+A selector like `[2,0]` changes logical order. `nvox()` counts stored rows.
+For sparse surfaces pass the full node count in `DatasetReadOptions` to
+`DatasetReader::open_with_options`. Use `ds.dataset()` to borrow the core
+data model, or `ds.write(path)` to keep source metadata when writing.
 
 ## Supported formats
 
@@ -328,6 +351,29 @@ NIfTI stores values as unscaled `f32` and carries AFNI-specific or per-frame met
 Single-frame statistics are also written to the NIfTI intent fields (with
 AFNI's three-parameter convention for correlation).
 NIfTI publication is staged and atomic, and no-clobber mode is race-safe.
+
+### NIfTI spatial transforms
+
+`VolumeDataset::to_nifti`, volume writes and `VolumeFrameWriter` share one
+geometry policy for NIfTI-1 and NIfTI-2. The sform stores the full voxel-to-RAS
+affine. For orthogonal voxel axes, including oblique rotations and reflections,
+the qform encodes the same grid with positive voxel sizes, a quaternion,
+the real translation and a handedness sign in `pixdim[0]`. A normalized
+column dot product above 1e-6 in magnitude indicates shear. In that case
+the writer disables the generated qform and preserves the full sform.
+
+The output inherits a positive sform code, falling back to the qform code.
+AFNI sources use `TEMPLATE_SPACE` (TLRC → 3, MNI → 4, other named templates
+→ 5). New grids default to scanner space (1). If an input has two different
+positive codes and the dimensions and primary affine remain unchanged, both
+references survive, including a scanner qform alongside a sheared template
+sform. If the grid changes, the old secondary transform is discarded.
+For conflicting forms with the same code, the sform determines the grid.
+
+Inspect `NiftiHeader::qform_affine()` and `sform_affine()` independently.
+Each returns `None` for a disabled form. `affine()` still prefers the sform.
+Use the low-level `Nifti::write` to serialize supplied fields verbatim when
+you need a different policy.
 Detached `.hdr`/`.img` output is deliberately rejected for now.
 
 ### Load a volume for an `afni-core` algorithm

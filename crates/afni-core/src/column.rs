@@ -417,6 +417,7 @@ impl DataColumn {
     /// This is the file-neutral equivalent of `THD_volume_pval_to_thresh`.
     /// Rust uses an explicit [`Tail`](crate::stats::Tail) instead of AFNI's
     /// `as_1_sided` flag and returns an error when the column has no statistic.
+    #[doc(alias = "THD_volume_pval_to_thresh")]
     pub fn statistic_threshold(&self, p: f64, tail: crate::stats::Tail) -> Result<f64> {
         let stat = self.stat.as_ref().ok_or_else(|| Error::InvalidParameter {
             name: "column statistic".into(),
@@ -429,6 +430,7 @@ impl DataColumn {
     ///
     /// This is the file-neutral equivalent of `THD_volume_thresh_to_pval` with
     /// explicit tail semantics.
+    #[doc(alias = "THD_volume_thresh_to_pval")]
     pub fn statistic_p_value(
         &self,
         threshold: f64,

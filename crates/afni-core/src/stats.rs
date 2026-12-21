@@ -1025,6 +1025,7 @@ fn noncentral_t_upper_by_quadrature(t: f64, dof: f64, delta: f64) -> Option<f64>
 /// assert!((two - 0.073388).abs() < 1e-6); // matches AFNI's `cdf -t2p fitt 2.0 10`
 /// # Ok::<(), afni_core::Error>(())
 /// ```
+#[doc(alias = "THD_stat_to_pval")]
 pub fn p_value(spec: &StatSpec, statistic: f64, tail: Tail) -> Result<Probability> {
     let model = Model::from_spec(spec)?;
     ensure_finite("statistic", statistic)?;
@@ -1130,6 +1131,7 @@ impl PValueEvaluator {
 ///   continuous extension.
 /// * For direct probability kinds the "statistic" is the stored value: `p`,
 ///   `-ln p`, or `-log10 p`.
+#[doc(alias = "THD_pval_to_stat")]
 pub fn critical_value(spec: &StatSpec, p: f64, tail: Tail) -> Result<f64> {
     ensure_finite("probability", p)?;
     if !(0.0..=1.0).contains(&p) {

@@ -90,6 +90,7 @@
 //! | [`registration_cost`] | Eleven 3dAllineate costs, aliases, histograms, local blocks, composites | — |
 //! | [`correlation`] | Pearson, rank correlations, covariance, and slice distances | 9 |
 //! | [`overlay`] | Overlay evaluation: colors, pass mask, diagnostics | 5 |
+//! | [`sampling`] | Nearest neighbor and trilinear interpolation at fractional IJK | 7 |
 //! | [`volume_cluster`] | Voxel connectivity (NN1/2/3) and clustering of a volume | 7 |
 //! | [`cluster`] | Connected-cluster labeling on a surface (SurfClust-compatible) | 6 |
 //! | [`signal`] | Detrending, power spectra, and FFT bandpass with orts (`THD_bandpass_vectors`) | 9 |
@@ -101,6 +102,7 @@
 //! | [`roi`] | The ROI model, canonical node sets, ROI-to-dataset (ROI2dataset-compatible) | 8 |
 //! | [`roi_ops`] | Grow/shrink, boundary, components, shortest path, fill on node sets | 8 |
 //! | [`roi_edit`] | Undoable ROI edit commands and an editor | 8 |
+//! | [`icosahedron`] | Map cortical geometry, scalars and labels to a standard mesh | 6 |
 //! | [`mesh`] | Mesh geometry (normals, areas, volume) and distance searches | 6 |
 //! | [`mask`] | Domain-checked masks for volume voxels or surface nodes | 11 |
 //! | [`processing`] | Built-in temporal statistics and custom mask-aware voxel/node loops | 11 |
@@ -179,6 +181,7 @@ pub mod domain;
 pub mod error;
 pub mod fdr;
 pub mod graph;
+pub mod icosahedron;
 pub mod instacorr;
 pub mod labels;
 pub mod mapping;
@@ -192,6 +195,7 @@ pub mod registration_cost;
 pub mod roi;
 pub mod roi_edit;
 pub mod roi_ops;
+pub mod sampling;
 pub mod signal;
 pub mod slice_timing;
 pub mod special;

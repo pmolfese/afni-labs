@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 
 use crate::array::{self, DataType, TypedArray};
 use crate::error::{self, Error, Result};
+use crate::geometry::Mat44;
 use crate::head::Header;
 use crate::niml::{NimlData, NimlElement};
 
@@ -166,27 +167,49 @@ impl NiftiHeader {
 
     /// The 4x4 voxel-to-world affine. Uses the sform if `sform_code > 0`,
     /// otherwise the qform, otherwise a scaling-only fallback from `pixdim`.
-    pub fn affine(&self) -> [[f64; 4]; 4] {
-        if self.sform_code > 0 {
-            [self.srow_x, self.srow_y, self.srow_z, [0.0, 0.0, 0.0, 1.0]]
-        } else if self.qform_code > 0 {
-            self.qform_affine()
-        } else {
-            [
+    pub fn affine(&self) -> Mat44 {
+        self.sform_affine()
+            .or_else(|| self.qform_affine())
+            .unwrap_or([
                 [self.pixdim[1], 0.0, 0.0, 0.0],
                 [0.0, self.pixdim[2], 0.0, 0.0],
                 [0.0, 0.0, self.pixdim[3], 0.0],
                 [0.0, 0.0, 0.0, 1.0],
-            ]
-        }
+            ])
     }
 
-    /// The qform affine, derived from the quaternion and `pixdim`.
-    fn qform_affine(&self) -> [[f64; 4]; 4] {
-        let b = self.quatern_b;
-        let c = self.quatern_c;
-        let d = self.quatern_d;
-        let a = (1.0 - (b * b + c * c + d * d)).max(0.0).sqrt();
+    /// The coded sform in RAS coordinates, including any shear.
+    pub fn sform_affine(&self) -> Option<Mat44> {
+        (self.sform_code > 0).then_some([
+            self.srow_x,
+            self.srow_y,
+            self.srow_z,
+            [0.0, 0.0, 0.0, 1.0],
+        ])
+    }
+
+    /// The coded qform in RAS coordinates, or `None` if disabled.
+    pub fn qform_affine(&self) -> Option<Mat44> {
+        if self.qform_code <= 0 {
+            return None;
+        }
+        let (mut b, mut c, mut d) = (self.quatern_b, self.quatern_c, self.quatern_d);
+        let norm2 = b * b + c * c + d * d;
+        // Half turns can round to either side of unit length. Match NiBabel's
+        // precision-dependent threshold and normalize the rotation axis.
+        let eps = match self.version {
+            NiftiVersion::Nifti1 => f32::EPSILON as f64,
+            NiftiVersion::Nifti2 => f64::EPSILON,
+        };
+        let a = if 1.0 - norm2 < 3.0 * eps {
+            let norm = norm2.sqrt();
+            b /= norm;
+            c /= norm;
+            d /= norm;
+            0.0
+        } else {
+            (1.0 - norm2).sqrt()
+        };
         let qfac = if self.pixdim[0] < 0.0 { -1.0 } else { 1.0 };
         let (dx, dy, dz) = (self.pixdim[1], self.pixdim[2], self.pixdim[3] * qfac);
 
@@ -207,13 +230,58 @@ impl NiftiHeader {
                 a * a + d * d - b * b - c * c,
             ],
         ];
-        [
+        Some([
             [r[0][0] * dx, r[0][1] * dy, r[0][2] * dz, self.qoffset_x],
             [r[1][0] * dx, r[1][1] * dy, r[1][2] * dz, self.qoffset_y],
             [r[2][0] * dx, r[2][1] * dy, r[2][2] * dz, self.qoffset_z],
             [0.0, 0.0, 0.0, 1.0],
-        ]
+        ])
     }
+}
+
+/// Split the spatial columns into zooms, handedness and a proper rotation.
+/// The sform always retains the input affine. Never approximate shear with
+/// a quaternion. The tolerance is on unit vectors, independent of voxel size.
+pub(crate) fn encode_qform(ras: &Mat44, pixdim: &mut [f64; 8]) -> Option<[f64; 3]> {
+    let mut r = [[0.0; 3]; 3];
+    pixdim[0] = 1.0;
+    for j in 0..3 {
+        let scale = ras[0][j].hypot(ras[1][j]).hypot(ras[2][j]);
+        pixdim[j + 1] = scale;
+        for i in 0..3 {
+            r[i][j] = ras[i][j] / scale;
+        }
+    }
+    for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+        let dot: f64 = r.iter().map(|row| row[a] * row[b]).sum();
+        if !dot.is_finite() || dot.abs() > 1e-6 {
+            return None;
+        }
+    }
+    let det = r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1])
+        - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0])
+        + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]);
+    if det < 0.0 {
+        // NIfTI stores a reflection in qfac, applied to the third voxel axis.
+        pixdim[0] = -1.0;
+        for row in &mut r {
+            row[2] = -row[2];
+        }
+    }
+
+    // For a rotation this symmetric matrix is 4 q q^T. Its largest diagonal
+    // selects a stable row even at 180 degrees, where the scalar part vanishes.
+    let [[xx, xy, xz], [yx, yy, yz], [zx, zy, zz]] = r;
+    let rows = [
+        [1.0 + xx + yy + zz, zy - yz, xz - zx, yx - xy],
+        [zy - yz, 1.0 + xx - yy - zz, xy + yx, xz + zx],
+        [xz - zx, xy + yx, 1.0 - xx + yy - zz, yz + zy],
+        [yx - xy, xz + zx, yz + zy, 1.0 - xx - yy + zz],
+    ];
+    let largest = (1..4).fold(0, |i, j| if rows[j][j] > rows[i][i] { j } else { i });
+    let q = rows[largest];
+    let length = q.iter().map(|v| v * v).sum::<f64>().sqrt().copysign(q[0]);
+    Some([q[1] / length, q[2] / length, q[3] / length])
 }
 
 /// `ecode` of the AFNI header extension (`NIFTI_ECODE_AFNI`).
@@ -267,6 +335,7 @@ pub struct NiftiReader {
 
 impl NiftiReader {
     /// Open `.nii`, `.nii.gz`, `.hdr`, or `.img` without loading voxel data.
+    #[doc(alias = "THD_open_nifti")]
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let requested = path.as_ref();
         let (header_path, detached_data_path) = detached_paths(requested)?;
@@ -642,6 +711,7 @@ impl Nifti {
 
     /// Write with an explicit overwrite policy. The complete `.nii` or
     /// `.nii.gz` is staged and flushed before publication.
+    #[doc(alias = "THD_write_nifti")]
     pub fn write_with_options(
         &self,
         path: impl AsRef<Path>,

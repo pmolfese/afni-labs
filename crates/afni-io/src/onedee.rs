@@ -29,6 +29,8 @@ pub struct OneD {
 
 impl OneD {
     /// Read a `.1D` file.
+    #[doc(alias = "THD_open_1D")]
+    #[doc(alias = "THD_load_1D")]
     pub fn read(path: impl AsRef<Path>) -> Result<Self> {
         let bytes = error::read_file(path.as_ref())?;
         Self::parse(&from_utf8(&bytes, "1D file")?)
@@ -147,6 +149,7 @@ impl OneD {
     }
 
     /// Write to a `.1D` file.
+    #[doc(alias = "THD_write_1D")]
     pub fn write(&self, path: impl AsRef<Path>) -> Result<()> {
         error::write_file(path.as_ref(), self.to_1d_string().as_bytes())
     }

@@ -253,6 +253,7 @@ pub fn transform_point(m: &Mat44, [x, y, z]: [f64; 3]) -> [f64; 3] {
 /// This is AFNI's `THD_compute_oblique_angle` (`thd_coords.c`): for each
 /// column, the largest absolute component over the column's length gives the
 /// cosine of that axis's tilt, and the worst axis decides.
+#[doc(alias = "THD_compute_oblique_angle")]
 pub fn oblique_angle(m: &Mat44) -> f64 {
     let cosine = |col: usize| {
         let parts = [m[0][col].abs(), m[1][col].abs(), m[2][col].abs()];

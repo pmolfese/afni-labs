@@ -85,6 +85,7 @@ pub fn legendre(x: f64, m: usize) -> f64 {
 /// `count` Legendre polynomial regressors of orders `0..count` sampled at `len`
 /// equally spaced points over `[-1, 1]` (AFNI's `THD_build_polyref`). Errors unless
 /// `count >= 1` and `len > count`.
+#[doc(alias = "THD_build_polyref")]
 pub fn legendre_basis(count: usize, len: usize) -> Result<Vec<Vec<f64>>> {
     if count < 1 || len <= count {
         return Err(Error::InvalidParameter {
@@ -108,6 +109,7 @@ pub fn legendre_basis(count: usize, len: usize) -> Result<Vec<Vec<f64>>> {
 /// square. They are followed by sine/cosine pairs for frequencies
 /// `1..=harmonics`, for a total of `2 * harmonics + 3` rows. As in AFNI, the
 /// basis is rejected unless there are more samples than regressors.
+#[doc(alias = "THD_build_trigref")]
 pub fn trigonometric_basis(harmonics: usize, len: usize) -> Result<Vec<Vec<f64>>> {
     let count = harmonics
         .checked_mul(2)
@@ -419,6 +421,7 @@ fn cl1_unconstrained(data: &[f32], references: &[Vec<f32>]) -> Result<(Vec<f32>,
 /// Barrodale–Roberts simplex is reproduced in `f32`, including its `1e-4`
 /// pivot tolerance and iteration limit. Validation completes before `values`
 /// is changed.
+#[doc(alias = "THD_generic_detrend_L1")]
 pub fn detrend_l1(
     values: &mut [f64],
     polynomial_degree: Option<usize>,
@@ -554,6 +557,7 @@ fn median(values: &mut [f64]) -> f64 {
 /// MAD is zero are left unchanged, matching AFNI. Non-finite samples are
 /// rejected before anything is changed. Arithmetic is `f64`, so the result is
 /// numerically equivalent rather than bit-identical to AFNI's `f32`.
+#[doc(alias = "THD_despike9")]
 pub fn despike9(values: &mut [f64]) -> Result<usize> {
     for (sample, &value) in values.iter().enumerate() {
         ensure_finite(&format!("despike sample {sample}"), value)?;
@@ -716,6 +720,7 @@ impl OrtProjector {
 /// Scale `values` to unit L2 length and return the scale factor, as AFNI's
 /// `THD_normalize` does. A vector whose squared length is `<= 1e-20` is left
 /// unchanged and `None` is returned.
+#[doc(alias = "THD_normalize")]
 pub fn normalize_l2(values: &mut [f64]) -> Option<f64> {
     let sumsq: f64 = values.iter().map(|x| x * x).sum();
     // Too small, or not a number (NaN or infinite): nothing sensible to scale.
@@ -1173,6 +1178,7 @@ pub struct BandpassReport {
 /// Errors: any series of the wrong length, fewer than 9 samples when a band or
 /// detrend is requested, as many orts as samples, or a bad band (see [`band_plan`]).
 /// With no band, no detrend and no orts, nothing happens and the report says so.
+#[doc(alias = "THD_bandpass_vectors")]
 pub fn bandpass_vectors(
     vectors: &mut [Vec<f64>],
     band: Option<&BandSpec>,

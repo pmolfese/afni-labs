@@ -176,6 +176,7 @@ fn round_ties_even(value: f64) -> f64 {
 ///
 /// Negative and zero values do not enter the histogram. Fewer than 223
 /// positive voxels yield zero, as in AFNI.
+#[doc(alias = "THD_cliplevel")]
 pub fn clip_level(values: &[f64], fraction: f64) -> Result<f64> {
     ensure_finite("clip fraction", fraction)?;
     let fraction = if fraction <= 0.0 || fraction >= 0.99 {
@@ -351,6 +352,7 @@ impl ClipGrid {
 
 /// Keep only the first largest six-connected component (`THD_mask_clust`).
 /// Returns its voxel count.
+#[doc(alias = "THD_mask_clust")]
 pub fn keep_largest_component_6(mask: &mut [bool], dims: [usize; 3]) -> Result<usize> {
     validate_mask(mask, dims)?;
     let [nx, ny, nz] = dims;
@@ -674,6 +676,7 @@ pub fn automask_3d(
 
 /// Combine frames and run [`automask_3d`], the file-neutral equivalent of
 /// `THD_automask` on a 3D+time dataset.
+#[doc(alias = "THD_automask")]
 pub fn automask_frames(
     frames: &[&[f64]],
     dims: [usize; 3],

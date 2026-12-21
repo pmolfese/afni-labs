@@ -405,6 +405,167 @@ fn format_neutral_writer_supports_nifti2_and_afni_path_inference() {
 }
 
 #[test]
+fn oblique_nifti_writers_use_the_real_origin_for_both_header_fields() {
+    // This HEAD has a zero cardinal origin and a nonzero IJK_TO_DICOM_REAL
+    // translation. Checking affine() alone would hide stale qoffset fields.
+    let dir = scratch("oblique_origins");
+    let source = read_any(common::data("volume/oblique+orig.HEAD")).unwrap();
+    let expected = source.ijk_to_ras().unwrap();
+    let origin = [-1.0, -2.0, 3.0];
+    for version in [NiftiVersion::Nifti1, NiftiVersion::Nifti2] {
+        let options = VolumeWriteOptions {
+            nifti_version: version,
+            ..Default::default()
+        };
+        let loaded = dir.join(format!("loaded-{version:?}.nii"));
+        source.write_with_options(&loaded, &options).unwrap();
+
+        let streamed = dir.join(format!("streamed-{version:?}.nii.gz"));
+        let spec = VolumeWriteSpec::like(&source).unwrap();
+        let mut writer = VolumeFrameWriter::create(&streamed, spec, options).unwrap();
+        for frame in 0..source.nvols() {
+            writer.write_frame(&source.frame(frame).unwrap()).unwrap();
+        }
+        writer.finish().unwrap();
+
+        for path in [loaded, streamed] {
+            let h = Nifti::read(&path).unwrap().header;
+            assert_eq!(h.version, version);
+            assert_eq!((h.qform_code, h.sform_code), (1, 1));
+            assert_eq!([h.qoffset_x, h.qoffset_y, h.qoffset_z], origin);
+            assert_eq!([h.srow_x[3], h.srow_y[3], h.srow_z[3]], origin);
+            for m in [h.qform_affine().unwrap(), h.sform_affine().unwrap()] {
+                for (actual, wanted) in m.iter().flatten().zip(expected.iter().flatten()) {
+                    assert!(
+                        (actual - wanted).abs() < 1e-6,
+                        "{path:?}: {actual} vs {wanted}"
+                    );
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn small_volume(ijk_to_ras: afni_io::geometry::Mat44) -> VolumeDataset {
+    VolumeBuilder::new(GridSpec::new([2, 2, 1], ijk_to_ras).unwrap())
+        .unwrap()
+        .values(vec![1.0, 2.0, 3.0, 4.0])
+        .unwrap()
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn nifti_quaternion_handles_half_turns_reflections_and_shear() {
+    // Half-turn about a diagonal axis, anisotropic spacing, left-handed grid.
+    let mut grid = [
+        [0.0, 3.0, 0.0, 7.0],
+        [2.0, 0.0, 0.0, -4.0],
+        [0.0, 0.0, 4.0, 12.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for version in [NiftiVersion::Nifti1, NiftiVersion::Nifti2] {
+        let n = small_volume(grid).to_nifti(version).unwrap();
+        let h = Nifti::from_bytes(&n.to_bytes()).unwrap().header;
+        assert_eq!(&h.pixdim[..4], &[-1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(h.sform_affine(), Some(grid));
+        let q = h.qform_affine().unwrap();
+        for (got, expected) in q.iter().flatten().zip(grid.iter().flatten()) {
+            assert!((got - expected).abs() < 1e-6);
+        }
+    }
+    grid[1][1] = 0.25;
+    let h = small_volume(grid)
+        .to_nifti(NiftiVersion::Nifti1)
+        .unwrap()
+        .header;
+    assert_eq!(h.qform_code, 0);
+    assert_eq!(h.qform_affine(), None);
+    assert_eq!(h.sform_affine(), Some(grid));
+}
+
+#[test]
+fn nifti_preserves_distinct_spaces_only_on_the_source_grid() {
+    let v = NiftiVersion::Nifti2;
+    let mut n = small_volume(afni_io::geometry::identity())
+        .to_nifti(v)
+        .unwrap();
+    n.header.sform_code = 4;
+    n.header.srow_y[3] = 12.0;
+    n.header.qform_code = 1;
+    n.header.qoffset_z = -5.0;
+    n.header.pixdim[0..4].copy_from_slice(&[-1.0, 2.0, 3.0, 4.0]);
+    let q = n.header.qform_affine();
+    let s = n.header.sform_affine();
+    let dataset = VolumeDataset::from_volume(&Volume::Nifti(Box::new(n))).unwrap();
+    let h = dataset.to_nifti(v).unwrap().header;
+    assert_eq!((h.qform_code, h.sform_code), (1, 4));
+    assert_eq!(h.qform_affine(), q);
+    assert_eq!(h.sform_affine(), s);
+
+    // Identical dimensions alone cannot justify reusing the scanner transform.
+    let mut changed = small_volume(afni_io::geometry::identity());
+    *changed.metadata_mut() = dataset.metadata().clone();
+    let h = changed.to_nifti(v).unwrap().header;
+    assert_eq!((h.qform_code, h.sform_code), (4, 4));
+    assert_eq!(h.qform_affine(), Some(afni_io::geometry::identity()));
+}
+
+#[test]
+fn nifti_rebuilds_same_space_offsets_and_propagates_single_codes() {
+    let v = NiftiVersion::Nifti1;
+    for (qc, sc, code, x) in [
+        (1, 1, 1, 12.0),
+        (0, 3, 3, 12.0),
+        (4, 0, 4, -5.0),
+        (0, 5, 5, 12.0),
+    ] {
+        let mut n = small_volume(afni_io::geometry::identity())
+            .to_nifti(v)
+            .unwrap();
+        n.header.sform_code = sc;
+        n.header.srow_x[3] = 12.0;
+        n.header.qform_code = qc;
+        n.header.qoffset_x = -5.0;
+        let dataset = VolumeDataset::from_volume(&Volume::Nifti(Box::new(n))).unwrap();
+        let h = dataset.to_nifti(v).unwrap().header;
+        assert_eq!((h.qform_code, h.sform_code), (code, code));
+        assert_eq!(h.qform_affine().unwrap()[0][3], x);
+        assert_eq!(h.sform_affine().unwrap()[0][3], x);
+    }
+}
+
+#[test]
+fn afni_named_spaces_set_nifti_transform_codes() {
+    let mut data = VolumeDataset::open(common::data("volume/oblique+orig.HEAD")).unwrap();
+    for (name, code) in [("ORIG", 1), ("TLRC", 3), ("MNI", 4), ("MNI_ANAT", 5)] {
+        data.metadata_mut()
+            .afni_header
+            .as_mut()
+            .unwrap()
+            .set("TEMPLATE_SPACE", AttributeValue::String(name.into()));
+        let h = data.to_nifti(NiftiVersion::Nifti1).unwrap().header;
+        assert_eq!((h.qform_code, h.sform_code), (code, code));
+    }
+}
+
+#[test]
+fn raw_nifti_round_trip_keeps_distinct_scanner_and_template_origins() {
+    let mut n = Nifti::read(common::data("volume/oblique.nii")).unwrap();
+    n.header.qform_code = 1;
+    n.header.sform_code = 4;
+    n.header.qoffset_x = 12.5;
+    n.header.srow_x[3] = -17.5;
+    for version in [NiftiVersion::Nifti1, NiftiVersion::Nifti2] {
+        n.header.version = version;
+        let h = Nifti::from_bytes(&n.to_bytes()).unwrap().header;
+        assert_eq!((h.qform_code, h.sform_code), (1, 4));
+        assert_eq!((h.qoffset_x, h.srow_x[3]), (12.5, -17.5));
+    }
+}
+
+#[test]
 fn format_override_and_detached_nifti_diagnostic_are_explicit() {
     let dir = scratch("format_neutral_override");
     let source = read_any(common::data("volume/correl+orig.HEAD")).unwrap();

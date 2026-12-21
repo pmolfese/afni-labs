@@ -104,21 +104,21 @@ impl InstaCorrOptions {
     /// `normalize` off nothing else matters; otherwise at least 9 samples,
     /// `polort >= -1`, `polort + 1 < samples - 3`, and a band needs a positive TR
     /// and `0 <= low < high`.
-    pub fn validate(&self, sample_count: usize) -> Result<()> {
-        if sample_count < 2 {
+    pub fn validate(&self, time_point_count: usize) -> Result<()> {
+        if time_point_count < 2 {
             return Err(Error::InvalidParameter {
                 name: "time points".into(),
-                reason: format!("seed correlation needs at least 2, got {sample_count}"),
+                reason: format!("seed correlation needs at least 2, got {time_point_count}"),
             });
         }
         if !self.normalize {
             return Ok(());
         }
-        if sample_count < MIN_BANDPASS_SAMPLES {
+        if time_point_count < MIN_BANDPASS_SAMPLES {
             return Err(Error::InvalidParameter {
                 name: "time points".into(),
                 reason: format!(
-                    "cleaning the series needs at least {MIN_BANDPASS_SAMPLES} samples, got {sample_count}"
+                    "cleaning the series needs at least {MIN_BANDPASS_SAMPLES} samples, got {time_point_count}"
                 ),
             });
         }
@@ -129,19 +129,19 @@ impl InstaCorrOptions {
             });
         }
         let nref = (self.polort + 1) as usize;
-        if nref + 3 >= sample_count {
+        if nref + 3 >= time_point_count {
             return Err(Error::InvalidParameter {
                 name: "polort".into(),
                 reason: format!(
-                    "{nref} baseline regressors are too many for {sample_count} samples (need fewer than samples - 3)"
+                    "{nref} baseline regressors are too many for {time_point_count} samples (need fewer than samples - 3)"
                 ),
             });
         }
         for (i, ort) in self.orts.iter().enumerate() {
-            if ort.len() != sample_count {
+            if ort.len() != time_point_count {
                 return Err(Error::LengthMismatch {
                     what: format!("ort {i}"),
-                    expected: sample_count,
+                    expected: time_point_count,
                     found: ort.len(),
                 });
             }
@@ -193,22 +193,22 @@ impl InstaCorrOptions {
 /// the seed costs one dot product per series.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreparedSeries {
-    /// `row_count * sample_count` values, row after row (32-bit like SUMA's).
+    /// `row_count * time_point_count` values, row after row (32-bit like SUMA's).
     rows: Vec<f32>,
     valid: Vec<bool>,
-    sample_count: usize,
+    time_point_count: usize,
     removed_dof: usize,
     options: InstaCorrOptions,
 }
 
 /// Build prepared series from plain rows (one `Vec` of samples per node).
 pub fn prepare_rows(rows: &[Vec<f64>], options: &InstaCorrOptions) -> Result<PreparedSeries> {
-    let sample_count = rows.first().map_or(0, Vec::len);
-    options.validate(sample_count)?;
-    if let Some(bad) = rows.iter().position(|r| r.len() != sample_count) {
+    let time_point_count = rows.first().map_or(0, Vec::len);
+    options.validate(time_point_count)?;
+    if let Some(bad) = rows.iter().position(|r| r.len() != time_point_count) {
         return Err(Error::LengthMismatch {
             what: format!("series {bad}"),
-            expected: sample_count,
+            expected: time_point_count,
             found: rows[bad].len(),
         });
     }
@@ -225,14 +225,14 @@ pub fn prepare_rows(rows: &[Vec<f64>], options: &InstaCorrOptions) -> Result<Pre
             if ok {
                 r.clone()
             } else {
-                vec![0.0; sample_count]
+                vec![0.0; time_point_count]
             }
         })
         .collect();
 
     let mut removed_dof = 0;
     if options.normalize {
-        let orts = options.regressors(sample_count)?;
+        let orts = options.regressors(time_point_count)?;
         let band = options.band_spec();
         let report = bandpass_vectors(&mut work, band.as_ref(), Detrend::Linear, &orts)?;
         removed_dof = report.removed_dof;
@@ -242,18 +242,18 @@ pub fn prepare_rows(rows: &[Vec<f64>], options: &InstaCorrOptions) -> Result<Pre
             }
         }
     }
-    let mut flat = Vec::with_capacity(work.len() * sample_count);
+    let mut flat = Vec::with_capacity(work.len() * time_point_count);
     for (row, &ok) in work.iter().zip(&valid) {
         if ok {
             flat.extend(row.iter().map(|&v| v as f32));
         } else {
-            flat.extend(std::iter::repeat(0.0_f32).take(sample_count));
+            flat.extend(std::iter::repeat(0.0_f32).take(time_point_count));
         }
     }
     Ok(PreparedSeries {
         rows: flat,
         valid,
-        sample_count,
+        time_point_count,
         removed_dof,
         options: options.clone(),
     })
@@ -267,6 +267,7 @@ pub fn prepare_rows(rows: &[Vec<f64>], options: &InstaCorrOptions) -> Result<Pre
 /// format did not preserve that role. The dataset's time step is used when the
 /// options give no TR. Sparse datasets keep their row layout; map rows back
 /// with [`Dataset::sample_for_row`].
+#[doc(alias = "THD_instacorr_prepare")]
 pub fn prepare_dataset(dataset: &Dataset, options: &InstaCorrOptions) -> Result<PreparedSeries> {
     let time = dataset.time_series()?;
     if time.time_point_count() < 2 {
@@ -343,9 +344,16 @@ impl PreparedSeries {
         self.valid.len()
     }
 
-    /// Time points per series.
+    /// Time points in each prepared row, matching `TimeSeriesView::time_point_count`.
+    /// Use [`Self::row_count`] for the number of stored series.
+    pub fn time_point_count(&self) -> usize {
+        self.time_point_count
+    }
+
+    /// Compatibility spelling for [`Self::time_point_count`].
+    #[deprecated(note = "use time_point_count() for the temporal axis")]
     pub fn sample_count(&self) -> usize {
-        self.sample_count
+        self.time_point_count()
     }
 
     /// Dimensions removed from each series by the cleaning.
@@ -360,11 +368,12 @@ impl PreparedSeries {
 
     /// The cleaned, unit-length series of a row.
     pub fn row(&self, row: usize) -> Option<&[f32]> {
-        (row < self.row_count()).then(|| &self.rows[row * self.sample_count..][..self.sample_count])
+        (row < self.row_count())
+            .then(|| &self.rows[row * self.time_point_count..][..self.time_point_count])
     }
 
     fn finish(&self, seed: &[f64], seed_rows: Vec<usize>) -> SeedCorrelation {
-        let n = self.sample_count;
+        let n = self.time_point_count;
         let values: Vec<f32> = (0..self.row_count())
             .map(|r| {
                 if !self.valid[r] {
@@ -404,7 +413,7 @@ impl PreparedSeries {
     /// (when `normalize` is on). Invalid rows are skipped; it is an error if no row
     /// is usable or a row does not exist.
     pub fn correlate_rows(&self, seed_rows: &[usize]) -> Result<SeedCorrelation> {
-        let n = self.sample_count;
+        let n = self.time_point_count;
         if let Some(&bad) = seed_rows.iter().find(|&&r| r >= self.row_count()) {
             return Err(Error::IndexOutOfRange {
                 index: bad as i64,
@@ -439,7 +448,7 @@ impl PreparedSeries {
     /// series loaded from a file). It is cleaned like SUMA's single-vector path (a
     /// MEAN detrend, the same band and regressors) and scaled to unit length.
     pub fn correlate_external(&self, series: &[f64]) -> Result<SeedCorrelation> {
-        let n = self.sample_count;
+        let n = self.time_point_count;
         if series.len() != n {
             return Err(Error::LengthMismatch {
                 what: "seed series".into(),
@@ -523,7 +532,7 @@ mod tests {
     #[test]
     fn prepared_rows_have_unit_length_and_the_self_correlation_is_one() {
         let p = prepare_rows(&rows(120), &opts()).unwrap();
-        assert_eq!((p.row_count(), p.sample_count()), (6, 120));
+        assert_eq!((p.row_count(), p.time_point_count()), (6, 120));
         for r in 0..6 {
             let len: f64 = p
                 .row(r)
@@ -721,7 +730,7 @@ mod tests {
             ..opts()
         };
         let p = prepare_dataset(&ds, &o).unwrap();
-        assert_eq!((p.row_count(), p.sample_count()), (6, n));
+        assert_eq!((p.row_count(), p.time_point_count()), (6, n));
         let c = p.correlate_row(0).unwrap();
         let out = c.to_dataset(&ds, "seed 0").unwrap();
         assert_eq!(out.row_count(), 6);

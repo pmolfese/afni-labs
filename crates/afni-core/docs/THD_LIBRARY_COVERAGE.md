@@ -65,18 +65,22 @@ The complete source-family triage is:
 
 ## Confirmed direct or close equivalents
 
+The TSV preserves the release snapshot. The mappings below include subsequent
+work, including the shared reader. Use these for individual symbols where
+the TSV inherited a broader source-family status.
+
 ### Statistics and FDR (`afni-core`)
 
 | AFNI C | Rust | Coverage |
 |---|---|---|
-| `THD_stat_to_pval` | `stats::p_value`, `StatEvaluator::evaluate` | Covered; tail is explicit. |
+| `THD_stat_to_pval` | `stats::p_value`, `PValueEvaluator::evaluate` | Covered; tail is explicit. |
 | `THD_pval_to_stat` | `stats::critical_value`, `critical_value_ln` | Covered. |
 | `THD_volume_pval_to_thresh` | `DataColumn::statistic_threshold` | Covered with an explicit tail. |
 | `THD_volume_thresh_to_pval` | `DataColumn::statistic_p_value` | Covered with an explicit tail. |
 | `THD_stat_is_2sided` | `fdr::afni_tail` | Covered for AFNI-compatible implicit-tail behavior. |
 | `THD_stat_to_zscore` | `p_value` + normal quantile | Partial: composable, no one-call wrapper. |
-| `THD_fdrcurve_zval` | `fdr::q_value_for_threshold` | Covered. |
-| `THD_fdrcurve_zqtot` | `fdr::threshold_for_q` | Covered. |
+| `THD_fdrcurve_zval` | `fdr::q_value_for_threshold` | Converts C z(q) to q. |
+| `THD_fdrcurve_zqtot` | `fdr::threshold_for_q` | Accepts q in place of z(q). |
 | `THD_mdfcurve_mval` | `fdr::missed_detection_fraction` | Covered. |
 | `THD_create_one_fdrcurve` | `fdr::fdr_curves` | Covered. |
 | `THD_create_all_fdrcurves` | call `fdr_curves` per column | Partial: no mutable dataset-wide wrapper. |
@@ -157,8 +161,12 @@ mask voxel-for-voxel with the installed `3dAutomask`; file handling remains in
 | `THD_open_niml`, `THD_load_niml` | `NimlDataset::read` | Covered; Rust loading is eager. |
 | `THD_write_niml` | `NimlDataset::{write, write_binary}` | Covered. |
 | `NI_read_gifti`, `NI_write_gifti` | `Gifti::{read, write}` | Covered. |
-| `THD_extract_float_brick` | `SubBrick::to_f32`, `Volume::frame` | Covered, with documented RGB/nonfinite differences. |
-| `THD_extract_to_float` | `SubBrick::copy_scaled_into`, reader `frame_into` methods | Covered. |
+| `THD_open_dataset`, `DSET_load` | `DatasetReader::open(name)?.load()?` | File-based HEAD/BRIK, NIfTI, NIML and GIfTI data with ordered selectors. |
+| `THD_makemask` | `VolumeMask::from_nonzero` | Partial. Finite nonzero values only. |
+| `THD_countmask` | `VolumeMask::count`, `SampleMask::count` | Number selected. |
+| `THD_extract_series`, `THD_extract_array` | `VolumeReader::voxel_series`, `Volume::voxel_series_into` | Scaled values for one voxel. |
+| `THD_extract_float_brick` | `LoadedDataset::extract_float_brick`, `SubBrick::to_f32`, `Volume::frame` | Covered, with documented RGB/nonfinite differences. |
+| `THD_extract_to_float` | `VolumeReader::frame` | Partial. C allocates one or all bricks. Rust `frame_into` also supports caller-owned storage for one frame. |
 | `THD_open_1D`, `THD_load_1D`, `THD_write_1D` | `OneD::{read, write}` | Covered. |
 
 The following whole C workflows are present under a safer shape even though

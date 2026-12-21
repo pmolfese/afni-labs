@@ -120,11 +120,12 @@ pub fn q_for_z(z: f64) -> Result<QValue> {
 // ---------------------------------------------------------------------------
 
 /// The q-value at statistic `threshold` on an FDR `curve`
-/// (`thd_fdrcurve.c: THD_fdrcurve_zval`, then `fdrval`).
+/// after converting the z(q) returned by `THD_fdrcurve_zval`, as in `fdrval`.
 ///
 /// The curve gives `z(q)` for a threshold on the *absolute* statistic, so pass
 /// `|statistic|`. If the interpolated `z` is not positive (a threshold below the
 /// curve's range) the q-value is 1, as in `fdrval`.
+#[doc(alias = "THD_fdrcurve_zval")]
 pub fn q_value_for_threshold(curve: &ThresholdCurve, threshold: f64) -> Result<QValue> {
     ensure_finite("threshold", threshold)?;
     q_for_z(curve.interpolate(threshold))
@@ -147,6 +148,7 @@ pub fn q_value_for_threshold(curve: &ThresholdCurve, threshold: f64) -> Result<Q
 ///
 /// `q` must be in `(0, 1]` (AFNI's `fdrval` silently clamps it to
 /// `[1e-9, 0.99999]`; here `q = 0` is an error and `q = 1` gives threshold 0).
+#[doc(alias = "THD_fdrcurve_zqtot")]
 pub fn threshold_for_q(curve: &ThresholdCurve, q: QValue, max_abs: Option<f64>) -> Result<f64> {
     let z = z_for_q(q)?;
     let samples = curve.samples();
@@ -177,6 +179,7 @@ pub fn minimum_q(curve: &ThresholdCurve) -> Result<QValue> {
 /// statistic like an FDR curve's.
 ///
 /// `p <= 0` gives 0.999 and `p >= 1` gives 0 (AFNI's edge values).
+#[doc(alias = "THD_mdfcurve_mval")]
 pub fn missed_detection_fraction(curve: &ThresholdCurve, p: f64) -> Result<f64> {
     ensure_finite("p-value", p)?;
     Ok(if p <= 0.0 {
@@ -244,6 +247,7 @@ pub struct Fdrized {
 }
 
 /// AFNI's tail rule (`THD_stat_is_2sided`) for the classic statistics.
+#[doc(alias = "THD_stat_is_2sided")]
 pub fn afni_tail(spec: &StatSpec) -> Option<Tail> {
     match spec.kind {
         StatKind::Ttest | StatKind::Zscore => Some(Tail::TwoSided),
