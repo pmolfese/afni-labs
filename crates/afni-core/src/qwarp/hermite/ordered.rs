@@ -463,6 +463,51 @@ mod tests {
     }
 
     #[test]
+    fn restart_preserves_field_and_original_schedule() -> Result<()> {
+        let dims = [57, 59, 50];
+        let image: Vec<_> = (0..57 * 59 * 50).map(|i| (1 + i % 37) as f32).collect();
+        let id = AffineTransform::identity(AfniDICOM);
+        let x = Frame::new(dims, &image, *id.matrix())?;
+        let pair = Registration {
+            base: x.clone(),
+            source: x,
+        };
+        let pull = pair.pull(&id)?;
+        let mut seed = vec![[0.; 3]; image.len()];
+        seed[17 + 57 * (21 + 59 * 30)] = [0.5, -0.25, 1e-9];
+        let resumed =
+            pair.qwarp_hermite_resume_with(pull, 2, seed.clone(), |warp, fit, patches| {
+                let schedule = plan(fit, dims);
+                let rest = &schedule[schedule.partition_point(|p| p.level <= 2)..];
+                assert_eq!(patches[0].level, 3);
+                assert_eq!(patches.len(), rest.len());
+                for (p, expected) in patches.iter().zip(rest) {
+                    assert_eq!(
+                        (p.level, p.lower, p.widths),
+                        (expected.level, expected.lower, expected.widths)
+                    );
+                }
+                assert_eq!(warp.residual_field(), Some(seed.as_slice()));
+                assert_eq!(warp.source_ijk([17., 21., 30.]), [17.5, 20.75, 30.]);
+                Ok(LocalSolution {
+                    field: seed.clone(),
+                    coefficients: vec![[0.; 12]; patches.len()],
+                })
+            })?;
+        assert_eq!(resumed.residual_field(), Some(seed.as_slice()));
+        let reject = |level, data| {
+            assert!(pair
+                .qwarp_hermite_resume_with(pull, level, data, |_, _, _| unreachable!())
+                .is_err());
+        };
+        reject(2, vec![]);
+        reject(usize::MAX, seed.clone());
+        seed[0][1] = f32::NAN;
+        reject(2, seed);
+        Ok(())
+    }
+
+    #[test]
     fn eligibility_requires_both_weight_and_coverage() {
         let dims = [17; 3];
         let n = 17usize.pow(3);

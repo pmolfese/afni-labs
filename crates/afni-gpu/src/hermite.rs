@@ -25,6 +25,17 @@ fn core_error(error: anyhow::Error) -> afni_core::Error {
     }
 }
 
+/// Optional diagnostic from a dense restart. Coordinates and coefficients
+/// are in base voxels. Each twelve-element array contains four xyz triples.
+#[derive(Default)]
+pub struct RestartTrace {
+    /// First patch NEWUOA proposals with objective and strain penalty.
+    /// Empty for the batched diagonal search.
+    pub proposals: Vec<([f32; 12], f64, f64)>,
+    /// One row per patch including zero updates, in actual commit order.
+    pub accepted: Vec<(LocalPatch, [f32; 12])>,
+}
+
 impl GpuRegistration<'_> {
     /// Run the core multiscale trust-region fit. The GPU commits patches
     /// sequentially and evaluates the trials within each patch in parallel.
@@ -88,6 +99,55 @@ impl GpuRegistration<'_> {
         )
     }
 
+    /// Resume after AFNI level 2 with an unscaled, pre-affine residual in
+    /// base IJK. A cutoff of 2 starts immediately with dense batched trials.
+    /// Higher cutoffs retain Powell NEWUOA through that level.
+    pub fn qwarp_hermite_resume_level2(
+        &mut self,
+        affine: Pull,
+        field: Vec<[f32; 3]>,
+        through: usize,
+        trace: Option<&mut RestartTrace>,
+    ) -> Result<Qwarp> {
+        ensure!(through >= 2, "cannot resume before the completed level");
+        self.setup(&[affine], 1);
+        Ok(self
+            .pair
+            .qwarp_hermite_resume_with(affine, 2, field, |warp, fit, patches| {
+                let (images, weights) = self.upload_fit(fit);
+                self.queue.write_buffer(
+                    &self.config,
+                    48,
+                    bytemuck::cast_slice(&fit.clips.unwrap_or_default()),
+                );
+                self.ordered(
+                    warp,
+                    patches,
+                    &images,
+                    &weights,
+                    (HermiteOptimizer::Hybrid(through), Scoring::Dense),
+                    fit,
+                    trace,
+                )
+                .map_err(core_error)
+            })?)
+    }
+
+    fn upload_fit(&self, fit: &GlobalFit) -> ([Buffer; 2], Buffer) {
+        let upload = |data: &[f32]| {
+            self.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Hermite fit image"),
+                    contents: bytemuck::cast_slice(data),
+                    usage: Usage::STORAGE,
+                })
+        };
+        (
+            fit.images.each_ref().map(|im| upload(im)),
+            upload(&fit.weights),
+        )
+    }
+
     fn search(
         &mut self,
         affine: Pull,
@@ -104,20 +164,7 @@ impl GpuRegistration<'_> {
             scope,
             |warp, batch| {
                 let fit = batch.global.unwrap();
-                let (images, weights) = buffers.get_or_init(|| {
-                    let upload = |data: &[f32]| {
-                        self.device
-                            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                                label: Some("Hermite fit image"),
-                                contents: bytemuck::cast_slice(data),
-                                usage: Usage::STORAGE,
-                            })
-                    };
-                    (
-                        fit.images.each_ref().map(|im| upload(im)),
-                        upload(&fit.weights),
-                    )
-                });
+                let (images, weights) = buffers.get_or_init(|| self.upload_fit(fit));
                 if scoring != Scoring::Sampled {
                     return self.dense_global(warp, batch, images).map_err(core_error);
                 }
@@ -126,7 +173,7 @@ impl GpuRegistration<'_> {
             },
             |warp, fit, patches| {
                 let (images, weights) = buffers.get().unwrap();
-                self.ordered(warp, patches, images, weights, (method, scoring), fit)
+                self.ordered(warp, patches, images, weights, (method, scoring), fit, None)
                     .map_err(core_error)
             },
             // A single fine-patch trial costs less on the host than a
@@ -280,6 +327,7 @@ impl GpuRegistration<'_> {
         self.dense_search(batch.grid, batch.global.unwrap(), images, &field, None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn ordered(
         &self,
         warp: &Qwarp,
@@ -288,6 +336,7 @@ impl GpuRegistration<'_> {
         weights: &Buffer,
         (method, scoring): (HermiteOptimizer, Scoring),
         fit: &GlobalFit,
+        mut trace: Option<&mut RestartTrace>,
     ) -> Result<LocalSolution> {
         // Search in ordered.wgsl has a fixed header, followed by a
         // sentinel for whole-volume initialization and one record per box.
@@ -335,7 +384,12 @@ impl GpuRegistration<'_> {
             usage: Usage::STORAGE | Usage::COPY_SRC | Usage::COPY_DST,
         });
         let volume = |p: &LocalPatch| p.widths.iter().product::<usize>() as u32;
-        let field = storage(device, "prior pull and strain", size, Usage::COPY_SRC);
+        let field = storage(
+            device,
+            "prior pull and strain",
+            size,
+            Usage::COPY_SRC | Usage::COPY_DST,
+        );
         let pending = storage(
             device,
             "next patch",
@@ -361,7 +415,6 @@ impl GpuRegistration<'_> {
             "dense patch exceeds device limits"
         );
         let tiles = storage(device, "trial moments", tile_bytes, Usage::empty());
-        let (grids, codes) = self.upload_passes(warp, None);
         let cfg = &self.config;
         let [base, src] = images;
         let make = |entry, items: &[(u32, &Buffer)]| {
@@ -369,10 +422,6 @@ impl GpuRegistration<'_> {
             let group = bindings(device, &pipe, items);
             (pipe, group)
         };
-        let init = make(
-            "init_local",
-            &[(0, cfg), (7, &grids), (8, &codes), (15, &field)],
-        );
         let stats = make(
             if dense {
                 "dense_init_stats"
@@ -456,21 +505,46 @@ impl GpuRegistration<'_> {
             )
         });
         let mut encoder = device.create_command_encoder(&Default::default());
-        let [x, y, z] = dims.map(|d| d as u32);
-        dispatch(
-            &mut encoder,
-            &init.0,
-            &init.1,
-            [x.div_ceil(8), y.div_ceil(8), z.div_ceil(4)],
-        );
+        if let Some(seed) = warp.residual_field() {
+            // Preserve the original f32 bits. Adding and subtracting voxel
+            // coordinates here would lose low bits of the displacement.
+            for (chunk, v) in seed.chunks(65536).enumerate() {
+                let block: Vec<_> = v.iter().map(|&[x, y, z]| [x, y, z, 0.]).collect();
+                self.queue.write_buffer(
+                    &field,
+                    chunk as u64 * 65536 * 16,
+                    bytemuck::cast_slice(&block),
+                );
+            }
+        } else {
+            let (grids, codes) = self.upload_passes(warp, None);
+            let init = make(
+                "init_local",
+                &[(0, cfg), (7, &grids), (8, &codes), (15, &field)],
+            );
+            let [x, y, z] = dims.map(|d| d as u32);
+            dispatch(
+                &mut encoder,
+                &init.0,
+                &init.1,
+                [x.div_ceil(8), y.div_ceil(8), z.div_ceil(4)],
+            );
+        }
         dispatch(&mut encoder, &stats.0, &stats.1, [GROUPS, 1, 1]);
         dispatch(&mut encoder, &advance.0, &advance.1, [1; 3]);
         self.queue.submit([encoder.finish()]);
         // Keep command buffers bounded and let Metal execute while the
         // next group is being encoded. The cursor lives entirely on device.
         let stage = staging(device, (HEADER * 4) as u64);
-        let mut level = 0;
-        for p in &patches[..split] {
+        let mut level = if warp.residual_field().is_some() {
+            patches[0].level
+        } else {
+            0
+        };
+        if let Some(t) = trace.as_deref_mut() {
+            t.proposals.clear();
+        }
+        for (patch_no, p) in patches[..split].iter().enumerate() {
             let sites = p.side().pow(3) as u32;
             let tiles = sites.div_ceil(1024);
             let grid = p.grid();
@@ -525,7 +599,21 @@ impl GpuRegistration<'_> {
                         .as_chunks::<8>()
                         .0
                         .iter()
-                        .map(|row| grid.cost(std::array::from_fn(|k| fixed[k] + f64::from(row[k]))))
+                        .zip(c.as_chunks::<12>().0)
+                        .map(|(row, params)| {
+                            let moments = std::array::from_fn(|k| fixed[k] + f64::from(row[k]));
+                            let score = grid.cost(moments);
+                            if patch_no == 0
+                                && let Some(t) = trace.as_deref_mut()
+                            {
+                                t.proposals.push((
+                                    *params,
+                                    score,
+                                    f64::from(grid.penalty) * moments[6].max(0.).sqrt().sqrt(),
+                                ));
+                            }
+                            score
+                        })
                         .collect())
                 })?
             } else if scoring != Scoring::Sampled {
@@ -651,12 +739,19 @@ impl GpuRegistration<'_> {
             log[0].to_bits() as usize == patches.len() + 1,
             "incomplete ordered sweep"
         );
-        let coefficients = log[HEADER + RECORD..]
+        let coefficients: Vec<[f32; 12]> = log[HEADER + RECORD..]
             .as_chunks::<RECORD>()
             .0
             .iter()
             .map(|row| row[8..].try_into().unwrap())
             .collect();
+        if let Some(t) = trace {
+            t.accepted = patches
+                .iter()
+                .copied()
+                .zip(coefficients.iter().copied())
+                .collect();
+        }
         let field = read(&field, size)?
             .as_chunks::<4>()
             .0

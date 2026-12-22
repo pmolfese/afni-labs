@@ -1,10 +1,13 @@
 //! Native wgpu accelerators for the file-neutral afni-core registration API.
 //! No window or rendering surface is necessary.
 mod hermite;
+mod syn;
 use afni_core::qwarp::Deformed;
 use afni_core::qwarp::{PatchScores, Patches, Qwarp};
 use afni_core::registration::{Fit, Model, Moments, Pull, Registration};
 use anyhow::{Context, Result, ensure};
+pub use hermite::RestartTrace;
+pub use syn::{SynFit, SynOptions};
 use wgpu::{Buffer, BufferUsages as Usage, ComputePipeline, Device, Queue, util::DeviceExt};
 
 const BATCH: usize = 32;
@@ -601,6 +604,22 @@ mod tests {
             for (a, b) in cpu.displacement.iter().zip(&device.displacement) {
                 assert!((a - b).abs() < 0.0002);
             }
+        }
+        let mut trace = RestartTrace::default();
+        let seed = vec![[1e-9, -0.25, 0.5]; x.len()];
+        for level in [3, 2] {
+            let resumed =
+                gpu.qwarp_hermite_resume_level2(pull, seed.clone(), level, Some(&mut trace))?;
+            assert_eq!(trace.accepted.len(), 64 + 180);
+            assert_eq!(trace.accepted[0].0.level, 3);
+            assert_eq!(trace.accepted.last().unwrap().0.level, 4);
+            assert_eq!(trace.proposals.is_empty(), level == 2);
+            if level == 3 {
+                assert_eq!(trace.proposals[0].0, [0.; 12]);
+                assert!(trace.proposals.len() > 14);
+            }
+            // The last corner never belongs to a patch. Even sub-ULP offsets survive there.
+            assert_eq!(resumed.residual_field().unwrap().last(), seed.last());
         }
         Ok(())
     }

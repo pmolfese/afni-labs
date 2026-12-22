@@ -1,8 +1,9 @@
 //! Register one scalar source frame to a base with a reusable CPU or GPU search.
+use afni_core::affine::{AffineTransform, CoordinateConvention::AfniDICOM};
 use afni_core::qwarp::{HermiteOptimizer, HermiteScope};
 use afni_core::registration::{Frame, Model, Registration};
 use afni_io::{aff12::Aff12File, geometry::dicom_to_ras, prelude::*};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::{Parser, ValueEnum};
 use std::{fs::OpenOptions, io::Write, time::Instant};
 
@@ -22,7 +23,7 @@ enum Warp {
 }
 
 #[derive(Parser)]
-#[command(about = "Experimental AFNI ls affine registration of same-contrast images")]
+#[command(about = "Experimental affine, Qwarp and GPU SyN registration of same-contrast images")]
 struct Args {
     /// Reference volume, optionally with a single frame selector.
     base: String,
@@ -37,6 +38,13 @@ struct Args {
     /// Experimental nonlinear refinement. Also save _WARP.nii (includes affine).
     #[arg(long)]
     qwarp: bool,
+    /// Experimental GPU SyN only. Inputs must be prealigned on a common
+    /// isotropic grid. Writes forward and inverse DICOM-mm pulls.
+    #[arg(long, conflicts_with_all = [
+        "qwarp", "apply_affine", "model", "hermite", "global_only", "newuoa",
+        "newuoa_through", "dense_start", "dense_strain", "level2_warp", "trace_restart"
+    ])]
+    syn: bool,
     /// Use multiscale Hermite patches and strain penalties for --qwarp.
     #[arg(long, requires = "qwarp")]
     hermite: bool,
@@ -55,6 +63,13 @@ struct Args {
     /// Dense GPU composition and AFNI cell strain, NEWUOA through at least level 2.
     #[arg(long, requires = "hermite", conflicts_with = "dense_start")]
     dense_strain: bool,
+    /// Resume at level 3 from an AFNI residual DICOM-mm warp on the base grid.
+    /// Supply the separate affine, or identity for a prealigned source.
+    #[arg(long, requires_all = ["dense_strain", "apply_affine"], conflicts_with = "global_only")]
+    level2_warp: Option<String>,
+    /// Write ordered patch updates and first-patch Powell proposals to PREFIX.restart.tsv.
+    #[arg(long, requires = "level2_warp")]
+    trace_restart: bool,
     /// Anatomical GIFTI already in source scanner RAS mm. Repeat for both hemispheres.
     #[arg(long)]
     surface_ras: Vec<String>,
@@ -72,13 +87,90 @@ fn frame<'a>(reader: &VolumeReader, values: &'a [f32]) -> Result<Frame<'a>> {
     )?)
 }
 
+fn level2_residual(path: &str, base: &Frame<'_>) -> Result<Vec<[f32; 3]>> {
+    let mut reader = VolumeReader::open(path)?;
+    ensure!(
+        reader.nvols() == 3 && reader.dimensions() == base.dimensions(),
+        "expected three level-2 displacement frames on the base grid"
+    );
+    let grid = dicom_to_ras(&reader.ijk_to_ras());
+    ensure!(
+        grid.iter()
+            .flatten()
+            .zip(base.grid().matrix().iter().flatten())
+            .all(|(a, b)| (a - b).abs() <= 1e-4),
+        "level-2 warp and base grids differ"
+    );
+    let inverse = base.grid().inverse()?;
+    let [x, y, z] = [reader.frame(0)?, reader.frame(1)?, reader.frame(2)?];
+    x.into_iter()
+        .zip(y)
+        .zip(z)
+        .map(|((x, y), z)| {
+            Ok(inverse
+                .apply_vector([x, y, z].map(f64::from))?
+                .map(|v| v as f32))
+        })
+        .collect()
+}
+
+fn write_trace(path: &str, trace: &afni_gpu::RestartTrace) -> Result<()> {
+    let mut file = std::io::BufWriter::new(std::fs::File::create_new(path)?);
+    writeln!(
+        file,
+        "kind\tindex\tlevel\ti\tj\tk\tnx\tny\tnz\tcost\tpenalty\tx000\ty000\tz000\tx001\ty001\tz001\tx010\ty010\tz010\tx100\ty100\tz100"
+    )?;
+    let mut row = |kind: &str,
+                   index: usize,
+                   p: afni_core::qwarp::LocalPatch,
+                   c: &[f32; 12],
+                   cost: &str,
+                   penalty: &str|
+     -> Result<()> {
+        write!(file, "{kind}\t{index}\t{}", p.level)?;
+        for v in p.lower.into_iter().chain(p.widths) {
+            write!(file, "\t{v}")?;
+        }
+        write!(file, "\t{cost}\t{penalty}")?;
+        for v in c {
+            write!(file, "\t{v}")?;
+        }
+        writeln!(file)?;
+        Ok(())
+    };
+    for (i, (c, cost, pen)) in trace.proposals.iter().enumerate() {
+        row(
+            "trial",
+            i + 1,
+            trace.accepted[0].0,
+            c,
+            &cost.to_string(),
+            &pen.to_string(),
+        )?;
+    }
+    for (i, (p, c)) in trace.accepted.iter().enumerate() {
+        row("commit", i + 1, *p, c, "", "")?;
+    }
+    file.flush()?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let start = Instant::now();
     let a = Args::parse();
+    ensure!(
+        !a.syn || !matches!(a.backend, Backend::Cpu),
+        "--syn requires a hardware GPU"
+    );
     let nii = format!("{}.nii", a.prefix);
     let field = format!("{}_WARP.nii", a.prefix);
+    let inverse_path = format!("{}_INVWARP.nii", a.prefix);
     ensure!(
-        !a.qwarp || !std::path::Path::new(&field).exists(),
+        !a.syn || !std::path::Path::new(&inverse_path).exists(),
+        "inverse warp output already exists"
+    );
+    ensure!(
+        !(a.qwarp || a.syn) || !std::path::Path::new(&field).exists(),
         "warp output already exists"
     );
     let matrix = format!("{}.aff12.1D", a.prefix);
@@ -114,12 +206,24 @@ fn main() -> Result<()> {
         Warp::Srs => Model::ShiftRotateScale,
         Warp::Affine => Model::Affine,
     };
+    let trace_path = format!("{}.restart.tsv", a.prefix);
+    ensure!(
+        !a.trace_restart || !std::path::Path::new(&trace_path).exists(),
+        "trace already exists"
+    );
+    let mut trace = a.trace_restart.then(afni_gpu::RestartTrace::default);
+    let seed = a
+        .level2_warp
+        .as_deref()
+        .map(|path| level2_residual(path, &pair.base))
+        .transpose()?;
     let loaded = Instant::now();
     let mut gpu = match a.backend {
         Backend::Cpu => None,
         Backend::Gpu => Some(afni_gpu::GpuRegistration::new(&pair)?),
         Backend::Auto => match afni_gpu::GpuRegistration::new(&pair) {
             Ok(device) => Some(device),
+            Err(e) if a.syn => anyhow::bail!("--syn requires a hardware GPU ({e})"),
             Err(e) => {
                 eprintln!("GPU unavailable ({e}), using CPU");
                 None
@@ -127,7 +231,9 @@ fn main() -> Result<()> {
         },
     };
     let ready = Instant::now();
-    let transform = if let Some(path) = a.apply_affine {
+    let transform = if a.syn {
+        AffineTransform::identity(AfniDICOM)
+    } else if let Some(path) = a.apply_affine {
         afni_io::aff12::read_aff12_transform(path)?
     } else {
         let fit = match &mut gpu {
@@ -159,17 +265,28 @@ fn main() -> Result<()> {
         !a.dense_strain || gpu.is_some(),
         "--dense-strain needs a GPU"
     );
-    let warp = if a.qwarp {
+    let mut inverse_warp = None;
+    let warp = if a.syn {
+        let fit = gpu
+            .as_mut()
+            .context("--syn requires a hardware GPU")?
+            .syn(afni_gpu::SynOptions::default())?;
+        inverse_warp = Some(fit.inverse);
+        Some(fit.forward)
+    } else if a.qwarp {
         Some(match &mut gpu {
-            Some(g) if a.dense_strain => g.qwarp_hermite_dense_through(
-                pull,
-                scope,
-                if a.newuoa {
+            Some(g) if a.dense_strain => {
+                let through = if a.newuoa {
                     usize::MAX
                 } else {
                     a.newuoa_through.unwrap_or(2)
-                },
-            )?,
+                };
+                if let Some(field) = seed {
+                    g.qwarp_hermite_resume_level2(pull, field, through, trace.as_mut())?
+                } else {
+                    g.qwarp_hermite_dense_through(pull, scope, through)?
+                }
+            }
             Some(g) if a.dense_start => g.qwarp_hermite_dense_start(pull, scope)?,
             Some(g) if a.hermite => g.qwarp_hermite_optimized(pull, scope, method)?,
             None if a.hermite => pair.qwarp_hermite_optimized(pull, scope, method)?,
@@ -180,6 +297,9 @@ fn main() -> Result<()> {
         None
     };
     let refined = Instant::now();
+    if let Some(trace) = trace {
+        write_trace(&trace_path, &trace)?;
+    }
     let (result, displacement) = if let Some(w) = &warp {
         let d = match &mut gpu {
             Some(g) => g.deform(w)?,
@@ -194,6 +314,16 @@ fn main() -> Result<()> {
             },
             None,
         )
+    };
+    let inverse_displacement = if let Some(w) = &inverse_warp {
+        Some(
+            gpu.as_mut()
+                .context("missing SyN device")?
+                .deform(w)?
+                .displacement,
+        )
+    } else {
+        None
     };
     let mapped = Instant::now();
     let surfaces = surfaces
@@ -211,9 +341,12 @@ fn main() -> Result<()> {
                         source_grid.apply_point(dicom).map(|x| x.map(|a| a as f32))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                let positions = match &mut gpu {
-                    Some(g) if a.hermite => g.hermite_base_ijk(w, &ijk)?,
-                    _ => ijk.into_iter().map(|v| w.base_ijk(v)).collect(),
+                let positions = match &inverse_warp {
+                    Some(inv) => ijk.into_iter().map(|v| inv.source_ijk(v)).collect(),
+                    None => match &mut gpu {
+                        Some(g) if a.hermite => g.hermite_base_ijk(w, &ijk)?,
+                        _ => ijk.into_iter().map(|v| w.base_ijk(v)).collect(),
+                    },
                 };
                 for p in positions {
                     let xyz = pair.base.grid().apply_point(p.map(f64::from))?;
@@ -244,10 +377,14 @@ fn main() -> Result<()> {
         }
         Ok(VolumeWriteSpec::new(base.grid(), n)?.metadata(meta))
     };
-    if let Some(d) = displacement {
+    for (path, data) in [
+        (&field, displacement),
+        (&inverse_path, inverse_displacement),
+    ] {
+        let Some(d) = data else { continue };
         let spec = output_spec(3)?.labels(["dx", "dy", "dz"]);
         let mut writer = VolumeFrameWriter::create(
-            &field,
+            path,
             spec,
             VolumeWriteOptions {
                 overwrite: false,
@@ -332,4 +469,31 @@ fn read_mesh(path: &str) -> Result<afni_io::gifti::Gifti> {
         }
     }
     Ok(mesh)
+}
+
+#[test]
+fn syn_requires_a_prealigned_pair() {
+    let parse = |extra: &[&str]| {
+        Args::try_parse_from(
+            ["afni-register", "base", "aligned", "out", "--syn"]
+                .into_iter()
+                .chain(extra.iter().copied()),
+        )
+    };
+    assert!(parse(&["--backend", "gpu"]).unwrap().syn);
+    assert!(parse(&["--qwarp"]).is_err());
+    assert!(parse(&["--model", "affine"]).is_err());
+    assert!(parse(&["--apply-affine", "x.1D"]).is_err());
+    for flag in [
+        "--hermite",
+        "--dense-strain",
+        "--newuoa",
+        "--global-only",
+        "--dense-start",
+        "--trace-restart",
+    ] {
+        assert!(parse(&[flag]).is_err());
+    }
+    assert!(parse(&["--newuoa-through", "3"]).is_err());
+    assert!(parse(&["--level2-warp", "field.nii"]).is_err());
 }

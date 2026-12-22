@@ -282,6 +282,18 @@ pub struct Deformed {
 }
 
 impl Registration<'_> {
+    /// Construct a pull from an x-fastest dense field of residual XYZ
+    /// displacements in base voxels. The affine follows the residual.
+    pub fn dense_warp(&self, affine: Pull, field: Vec<[f32; 3]>) -> Result<Qwarp> {
+        let mut warp = self.initial_warp(affine)?;
+        if field.len() != self.base.values().len() || field.iter().flatten().any(|v| !v.is_finite())
+        {
+            return Err(invalid("expected a finite residual for every base voxel"));
+        }
+        warp.dense = field;
+        Ok(warp)
+    }
+
     /// Resample the original source once and compute an AFNI-compatible
     /// combined displacement in base-grid order, with the affine included.
     pub fn deform(&self, warp: &Qwarp) -> Result<Deformed> {

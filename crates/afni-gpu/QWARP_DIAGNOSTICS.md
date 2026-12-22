@@ -1,5 +1,368 @@
 # Why the 1 mm 3dQwarp and Rust pulls differ
 
+See the [regional Dice comparison](DICE.md) for anatomical overlap with
+FreeSurfer and SynthSeg template labels on these same fields.
+
+## Restarting after level 2
+
+### Where the searches split
+
+A private build of AFNI 26.3.18 saved the incoming field immediately
+before the first optimized box of level 3. The C control reloaded the
+same three arrays on entry to that level, before rebuilding strain.
+The [checkpoint converter](tools/restart_qwarp.py) wrote them in DICOM
+mm for Rust. Both 1 mm grids round-tripped with zero displacement error.
+The GPU uploaded the residuals directly, avoiding loss of low bits from
+adding and subtracting the voxel index. Both targets used the original
+affine-resampled T1, identity affine, no padding and 17³ final patches.
+
+NEWUOA uses 12 coefficients for each cubic patch. Both searches evaluate
+the same 14 starting points and prefer evaluation 4. The first new
+proposal, **evaluation 15**, improves the best score in both searches.
+Its coefficients have already diverged. A proposal that improves the
+running best is distinct from the patch update that changes the field.
+The latter happens once, when NEWUOA returns.
+
+| First box, one-based evaluations | MNI152 | Colin27 |
+|---|---:|---:|
+| Inclusive IJK bounds | 8–88, 8–102, 1–77 | 1–63, 1–79, 1–65 |
+| Largest initial cost difference relative to trial 1 | 2.01e−8 | 2.16e−7 |
+| Largest coefficient difference at trial 15, voxels | 0.0000137 | 0.0001604 |
+| First different running-best decision by ordinal | 56 | 48 |
+| C / GPU evaluations | 127 / 127 | 127 / 112 |
+| C / GPU selected evaluation | 125 / 126 | 124 / 105 |
+| Largest committed coefficient difference, voxels | 0.318 | 0.365 |
+| Median / p95 / max field difference in the box, mm | 0.028 / 0.324 / 0.565 | 0.030 / 0.361 / 0.659 |
+
+For the last row, C composed both winners onto the common incoming
+field. The control using the C winner reproduced the field entering
+patch 2 exactly. These distances isolate the selected coefficients.
+After evaluation 14, comparing equal ordinals can compare different
+proposals. After the first commit, overlapping patches can also see
+different incoming displacements.
+
+**Isolating the optimizer.** Feeding all 127 C scores per template to
+the [Rust optimizer](../afni-core/src/qwarp/hermite/newuoa.rs) reproduced
+every f32 proposal and both commits exactly. Replaying the GPU costs
+also reproduced their own proposals and commits. This required a fix
+to BIGLAG. On Colin27, the previous Rust implementation first disagreed
+at evaluation 44 even with C costs. Evaluating the polynomial at angle
+zero used `a + (b + u)`. AFNI seeds TAUBEG with `(a + b) + u`. Rounding
+changed which of two nearly equidistant interpolation points was
+replaced. Rust now explicitly seeds the angular search.
+
+**Isolating the scorer.** Substituting just the GPU's first 14 relative
+image scores into C's cost sequence reproduces the GPU coefficients at
+evaluation 15 exactly. Substituting only relative strain penalties leaves
+the C proposal unchanged. Two comparisons of intermediate voxel arrays
+explain the largest initial errors.
+
+* **MNI152, trial 4.** With identical input arrays, summing both sets of
+  interpolated intensities with the same f64 moment calculation leaves
+  a relative difference of 1.59e−10. The GPU result differed by 2.01e−8.
+  No voxel switched sides of a clip limit. Most of this error arose in
+  computing and reducing the weighted image moments.
+* **Colin27, trial 14.** One weighted voxel at zero-based IJK (49, 63, 28)
+  crosses the upper clip limit. The source coordinates round to the same
+  f32 values. C interpolates 109.9919281 and Metal gives 109.9919434,
+  exactly the upper limit. The inclusive test replaces the value and
+  changes its weight. That voxel alone changes the score by 2.168e−7.
+  Swapping just trial 14 moves the next proposal by 0.0001553 voxels.
+  Changing the inclusion rule would change the AFNI objective.
+
+**Scoring the same moves.** C rescored all 239 GPU proposals on the
+original field. A control replay of the 254 C proposals matched their
+recorded costs and penalties exactly. On each GPU path just one
+running-best decision flipped under C, at trial 126 on MNI152 and 102
+on Colin27. For MNI152, C would have selected GPU proposal 125 instead
+of 126. For Colin27 both scorers ultimately chose GPU proposal 105.
+The first two rows below are independently optimized winners. Lower
+cost is better within a column.
+
+| First committed update scored by C | MNI152 | Colin27 |
+|---|---:|---:|
+| AFNI Powell | **−0.842542970** | −0.608013082 |
+| GPU Powell | −0.842533570 | **−0.608062082** |
+| GPU batched diagonal | −0.842478879 | −0.608019755 |
+
+### Full-resolution comparison
+
+Both solvers visited 9,554 boxes on MNI152 and 7,804 on Colin27 after
+level 2, with exactly matching origins, widths and sweep order. Neither
+the hybrid nor the all-Powell GPU run reproduced a complete C coefficient
+vector exactly. The final C displacements matched the earlier unmodified
+AFNI 26.3.16 references voxel for voxel. The comparison below uses the
+new 26.3.18 runs. Each entry gives median / p95 Euclidean pull distance
+to C in mm over positive template voxels.
+
+| Dense GPU fit | MNI152 | Colin27 |
+|---|---:|---:|
+| Independent, Powell through 2 | 0.564 / 1.680 | 0.556 / 1.597 |
+| AFNI checkpoint, batched from level 3 | 0.537 / 1.514 | 0.519 / 1.354 |
+| Independent, Powell through 3 | 0.542 / 1.745 | 0.556 / 1.697 |
+| AFNI checkpoint, Powell through 3 | **0.487 / 1.217** | **0.515 / 1.370** |
+| AFNI checkpoint, Powell through the last patch | 0.440 / 1.122 | 0.452 / 1.216 |
+
+Comparing the two Powell-through-3 rows holds the local search strategy
+constant. The common start reduced p95 disagreement by **30.2% on MNI152
+and 19.2% on Colin27**. The additional benefit from running Powell on
+all finer levels was 0.095 and 0.154 mm respectively. The batched
+restart alone had a slightly smaller p95 than Powell through 3 on
+Colin27. No change to the default optimizer is implied.
+
+| Timing in seconds | MNI152 | Colin27 |
+|---|---:|---:|
+| AFNI elapsed at entry to level 3 | 143.8 | 119.3 |
+| AFNI from there through final output | 1,085.2 | 1,023.2 |
+| Full AFNI run including output | 1,229.0 | 1,142.5 |
+| Independent GPU Powell through 3, refinement / whole command | 14.58 / 14.79 | 15.30 / 15.44 |
+| Restart GPU Powell through 3, refinement / whole command | 11.71 / 12.03 | 11.31 / 11.52 |
+| Restart GPU all Powell, refinement / whole command | 320.85 / 321.21 | 324.14 / 324.50 |
+
+The two fast GPU rows are medians of three additional alternating runs
+on an M4 Max using Metal, without concurrent GPU registrations. All 12
+repeated fields matched the traced or independent originals exactly.
+Other times are single runs. C used four OpenMP threads. CPU jobs
+overlapped, and the all-Powell GPU runs shared resources with other
+work. These are observed runtimes for different search schedules.
+Dependent Powell trials require individual readbacks. A restart time
+**excludes** creating and converting the AFNI checkpoint. For a new
+registration starting with an affine-resampled input, the independent
+GPU fit is faster than making a C checkpoint first.
+
+### Does it improve agreement with SyN?
+
+There is **no consistent move toward SyN**. For the hybrid solver, the
+checkpoint changes p95 distance to the SyN pull from 6.204 to 6.727 mm
+on MNI152 and from 5.910 to 5.840 mm on Colin27. Agreement with AFNI
+and agreement with SyN are different targets.
+
+Each entry below gives global Pearson r / mean local r². Every field
+was applied to the same affine-aligned source with AFNI
+`3dNwarpApply -interp linear -ainterp linear`. The mask is the positive
+template. Local windows are 9³ voxels centered in that mask, with
+zero padding outside the grid. Constant windows contribute zero.
+These evaluation metrics are separate from the fitted objectives.
+
+| Method | MNI152 | Colin27 |
+|---|---:|---:|
+| Independent GPU Powell through 3 | 0.7800 / 0.5644 | 0.7804 / 0.4772 |
+| Restart GPU Powell through 3 | 0.7818 / 0.5675 | 0.7805 / 0.4775 |
+| Restart GPU all Powell | 0.7831 / 0.5692 | 0.7830 / 0.4808 |
+| AFNI 3dQwarp | 0.7830 / 0.5688 | 0.7846 / 0.4823 |
+| ANTs SyNOnly | 0.7630 / 0.6553 | 0.7680 / 0.5538 |
+
+The [SyN control](tools/syn_control.py) used ANTsPyX 0.6.3 in single
+precision on four ITK threads. It starts at identity on the same
+affine-aligned source, independently of the AFNI field. The only linear
+transform written by ANTs was verified as identity. CC radius 4,
+iteration limits 100/70/50/20, shrink factors 8/4/2/1, gradient step 0.1,
+flow sigma 3 and total sigma 0 gave registration times of 755.5 and
+586.3 seconds. On Colin27 the saved transforms were reapplied in ITK
+to check the exported vector convention. MNI152 used ANTs' returned
+warped image directly. The common AFNI sampler reproduced both within
+0.000031 intensity units, and the GPU outputs within 0.0005. All
+compared final fields had positive sampled Jacobians.
+
+AFNI's objective uses clipped, weighted global correlation. This SyN
+configuration optimizes local CC. Each family scores higher on its
+related measure. These are two targets for **one participant**, with
+no independent landmarks or anatomical labels. This experiment tests
+numerical agreement and image fit. It cannot establish superiority in
+anatomical alignment.
+
+### Reproducing the checkpoint experiment
+
+Run the [level-three trace](#replaying-penalized-patches) on the original
+full schedule. Stopping with a smaller maximum level can change the
+terminal sweep. Use private directories outside the repository. Generate
+two more copies of the C probe with `--resume` and `--rescore`, and compile
+each as in [the build instructions](#replaying-a-fresh-pair-of-patches).
+These commands assume absolute paths, a saved `--strain` prefix `$first`
+ending in `patch1`, and fresh directories.
+
+```sh
+umask 077
+tools=crates/afni-gpu/tools
+python3 "$tools/trace_qwarp.py" "$afni_src" "$work/resume" --resume
+python3 "$tools/trace_qwarp.py" "$afni_src" "$work/rescore" --rescore
+# Build each generated 3dQwarp.c as trace in its own folder.
+python3 "$tools/restart_qwarp.py" checkpoint "$first" "$base" "$work/level2.nii"
+printf '1 0 0 0 0 1 0 0 0 0 1 0\n' > "$work/id.aff12.1D"
+"$bin" "$base" "$aligned" "$work/gpu" --backend gpu --qwarp --hermite \
+    --apply-affine "$work/id.aff12.1D" --dense-strain --newuoa-through 3 \
+    --level2-warp "$work/level2.nii" --trace-restart
+tsv="$work/gpu.restart.tsv"
+QWARP_C_FIRST="$first.txt" QWARP_RESTART="$tsv" \
+    cargo test --release --locked -p afni-core --lib replay_restart_model -- --ignored --nocapture
+python3 "$tools/restart_qwarp.py" rows "$first" "$tsv" "$work/rescore/rows.txt"
+for mode in resume rescore; do
+    (cd "$work/$mode" && ln -s "$first.bin" in.bin &&
+        OMP_NUM_THREADS=4 ./trace -base "$base" -source "$aligned" \
+            -prefix fit.nii -minpatch 17 -nopad -verb -verb)
+done
+python3 "$tools/restart_qwarp.py" compare "$first" "$tsv" \
+    "$work/rescore/costs.txt" "$work/trials.csv"
+python3 "$tools/restart_qwarp.py" updates "$work/resume/accepted.txt" "$tsv" "$work/commits.csv"
+```
+
+`--resume` writes the level, inclusive low/high IJK corners and normalized
+axis-major coefficients to `accepted.txt`.
+The commit comparison checks the entire box sequence and reports
+GPU minus C coefficients in base voxels. `--rescore` evaluates the C and
+Rust sequences on patch 1 and saves the interpolated image and composed
+XYZ displacements at input rows 1, 4 and 14. To inspect other points,
+place those vectors at those rows in a fresh replay. The per-voxel
+Metal diagnosis used a separate debug copy of `dense_patch` that saved
+the corresponding pre-clip values and displacements. Production
+registration does not read those arrays back for each candidate.
+
+For the independent SyN comparison install `antspyx`, `numpy`, `nibabel`
+and `scipy` in a separate Python environment. Repeat the following
+comparison for each GPU or C warp, with a fresh output prefix.
+
+```sh
+ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS=4 python3 "$tools/syn_control.py" \
+    "$base" "$aligned" "$work/syn"
+3dNwarpApply -master "$base" -source "$aligned" -interp linear -ainterp linear \
+    -nwarp "$work/syn/warp.nii" -prefix "$work/syn-linear.nii"
+3dNwarpApply -master "$base" -source "$aligned" -interp linear -ainterp linear \
+    -nwarp "$work/gpu_WARP.nii" -prefix "$work/gpu-linear.nii"
+python3 "$tools/compare_qwarp.py" "$base" "$work/syn-linear.nii" \
+    "$work/gpu-linear.nii" --local-cc --fields "$work/syn/warp.nii" "$work/gpu_WARP.nii"
+```
+
+## Dense scoring and strain
+
+The optional [dense GPU path](src/dense.wgsl) reproduces the C winner
+in eight fixed level-three candidate sets. The previous sampled GPU
+path agrees in one. Independent full fits still differ. I kept the
+faster sampled default and exposed the new path as `--dense-strain`.
+
+### Individual scores with a common incoming field
+
+A private AFNI 26.3.18 build recorded the first two optimized patches
+and patches 27 and 28 of level 3 on both templates. Each replay starts
+from the field that C actually committed before that patch, with the same
+blurred images, automatic weights, incoming warped intensities, coefficients
+and outside energy. The host reconstructs the fixed outside image moments.
+This isolates the patch calculation. It does not test cumulative error in
+the GPU's running whole-image totals.
+
+The [Rust CPU scorer](../afni-core/src/qwarp/hermite/ordered/trace.rs)
+is an independent dense control. The [Metal replay](src/hermite/trace.rs)
+runs the production WGSL kernels, scoring the C vectors in groups of 14.
+It checks both the absolute cost computed from the GPU moments and the
+GPU's own change in cost relative to the zero trial. The old sampled
+GPU scorer estimates the change from the same dense baseline, using
+its own sampled zero. A lower cost is better.
+
+| Template | Patch | Trials | C / dense best | Sampled best | Max dense cost error | Max sampled cost error |
+|---|---:|---:|---:|---:|---:|---:|
+| MNI152 | 1 | 127 | 125 | 125 | 2.92e−7 | 1.63e−4 |
+| MNI152 | 2 | 127 | 120 | 103 | 5.65e−7 | 9.15e−5 |
+| MNI152 | 27 | 127 | 124 | 120 | 1.02e−6 | 1.87e−4 |
+| MNI152 | 28 | 127 | 127 | 113 | 6.41e−7 | 1.58e−3 |
+| Colin27 | 1 | 127 | 124 | 126 | 4.12e−7 | 3.76e−5 |
+| Colin27 | 2 | 127 | 127 | 111 | 2.16e−7 | 2.76e−4 |
+| Colin27 | 27 | 104 | 100 | 101 | 8.78e−7 | 8.09e−5 |
+| Colin27 | 28 | 84 | 83 | 71 | 7.20e−7 | 1.01e−4 |
+
+The table uses one-based evaluation indices. Across **950 proposals** the
+median absolute cost error fell from 4.28e−5 to 1.66e−8. The dense GPU
+penalty differed from C by at most 1.75e−8. The CPU, GPU and incremental
+GPU costs all ranked the same trial first as C in each set. Two additional
+bounded probes per box (compression and twist) run after the optimizer
+returns, before the regular final evaluation reloads the actual winner.
+Including these and eight final evaluations gives 974 comparisons.
+Maximum absolute penalty error was 9.64e−8 and maximum error in cost
+change was 1.20e−6 or less. The remaining largest objective discrepancy
+was in the image term. C and GPU have different interpolation rounding
+and reduction orders. The replay alone cannot apportion these effects.
+
+The same 974 rows took **24.608 s on serial Rust CPU and 0.742 s on
+Metal**, about **33×** for dense scoring. These are sums of per-patch
+scoring timers from one sequential control pass on an M4 Max. Timers
+exclude reading the traces, building the CPU basis cache, creating
+pipelines and uploading the field. They include CSV row writes and GPU
+readbacks. The replay can batch recorded proposals which would be
+dependent during NEWUOA. This ratio applies only to fixed-candidate replay.
+
+### What changed in the penalty
+
+* Compose each increment by trilinearly sampling the incoming displacement
+  at the displaced point. Use every positive weight for the image term
+  and every voxel for strain, including sites outside the weight mask.
+* Follow `IW3D_load_energy` and `hexahedron_energy`. Average parallel
+  edges at opposite corners, add identity, clamp the determinant to
+  0.1–10 and include vorticity in shear. Sum fourth powers of bulk and
+  shear excesses above one. Apply the fourth root after adding the
+  fixed outside energy. Level 3 uses half the usual factor.
+* An 8 × 8 × 4 workgroup tile shares 9 × 9 × 5 composed displacements.
+  Repeat the final corner at a patch face. A zero increment can therefore
+  have a different energy from the previously stored box. Remove the
+  stored contribution before adding each candidate. Rebuild whole-grid
+  strain on entry to each penalized level and commit boxes in sweep order.
+  GPU totals use f32. AFNI sums outside energy in double precision.
+
+### Independent full-resolution fits
+
+One masked T1, two separately affine-resampled inputs, identity initial
+pull and the same saved four-thread AFNI 26.3.16 `-nopad -minpatch 17`
+references as before. C was not retimed. Each distance pair gives median
+and 95th percentile Euclidean disagreement in DICOM mm over positive
+template voxels. Both new modes run dense NEWUOA through level 2.
+The last row extends it through the first penalized level. All fits
+continue to the final 17³ patches.
+
+| GPU mode | MNI152 mm | Colin27 mm | MNI152 s | Colin27 s |
+|---|---:|---:|---:|---:|
+| Default | 0.548 / 1.445 | 0.671 / 2.368 | 3.347 | 2.490 |
+| `--dense-start` | 0.562 / 1.624 | 0.654 / 1.836 | 9.106 | 7.245 |
+| `--dense-strain` | 0.551 / 1.731 | 0.570 / 1.678 | 21.452 | 15.640 |
+| `--dense-strain --newuoa-through 3` | 0.532 / 1.757 | 0.571 / 1.706 | 18.806 | 19.737 |
+
+Refinement times are medians of three alternating repetitions after
+the first fit, except for the single level-3 NEWUOA runs. System load
+varied substantially. Some validation jobs overlapped these timings.
+The single-run times should not be used to rank optimizers. All 18
+repeated fields matched their corresponding initial runs voxel for voxel.
+See the [restart timings](#full-resolution-comparison) for all-level dense NEWUOA.
+
+Compared with `--dense-start`, dense strain reduced Colin27 p95 by 8.6%
+and increased MNI152 p95 by 6.6%. Matching individual scores on a fixed
+incoming field does not force two optimizers to reach the same fields.
+The main comparison changes sampling, composition and strain together.
+Extending Powell one more level did not improve either p95. The [checkpoint experiment](#restarting-after-level-2) isolates the early fit.
+
+All four new dense fits had positive sampled Jacobians (minimum 0.4365
+or higher). AFNI `3dNwarpApply -interp linear -ainterp linear` reproduced
+the Rust images within 0.00047 intensity units. Applying the same linear
+sampler to both C and dense-strain fields gave image correlations of
+0.97683 and 0.97383. These checks measure numerical agreement on one
+subject and cannot establish anatomical accuracy.
+
+### Replaying penalized patches
+
+Follow the [probe build instructions](#replaying-a-fresh-pair-of-patches)
+in a fresh private directory. Add `--strain` when generating the sources.
+Run the compiled probe with the same four-thread command. It exits before
+the 29th optimized level-three box. For each template, run the CPU control
+first to write clipping limits and outside statistics, then replay on GPU.
+
+```sh
+QWARP_TRACE="$work/data" cargo test --release --locked -p afni-core \
+    --lib replay_strain_cpu -- --ignored --nocapture
+QWARP_TRACE="$work/data" cargo test --release --locked -p afni-gpu \
+    --lib replay_strain_gpu -- --ignored --nocapture
+```
+
+Use fresh output paths. Each `patchN.txt` holds the box geometry, strain
+factor and outside sum followed by cost, penalty and 12 normalized C
+coefficients per row. The CPU and GPU CSVs share the one-based row number.
+The GPU CSV distinguishes optimizer trials, stress probes and the final
+commit. The raw binary dumps contain anatomy and must stay private.
+
 ## Powell NEWUOA
 
 The [new solver](../afni-core/src/qwarp/hermite/newuoa.rs) implements
@@ -96,10 +459,7 @@ device-assisted fields differed from the Rust output by less than
 dense-start image correlations against C were 0.97872 and 0.96833.
 For full device-assisted NEWUOA they were 0.95998 and 0.94491.
 
-A useful next control is to freeze the incoming field and moments at the
-first penalized patch, then vary only the reduction precision, strain
-calculation and sample set one at a time. The four level-one traces do
-not exercise the penalty.
+For the subsequent level-three tests, see [dense scoring and strain](#dense-scoring-and-strain).
 
 ### What was ported
 
@@ -415,7 +775,7 @@ Each comparison below is against the final 1 mm C field. The entries are median 
 
 For both sampled initializations the test skipped the five Rust global stages, converted the saved global DICOM displacements to base IJK, interpolated the field trilinearly and computed its Jacobian with central differences. The input T1 was unchanged. Returning the imported AFNI field before local updates recovered its masked vectors within 0.000013 mm. The remaining differences after refinement show that matching the initial field alone is insufficient. There is no independent ground truth here to establish which optimizer is more accurate.
 
-## What to change first
+## Original priorities before the follow-up experiments
 
 1. Reproduce the C global region, basis constraints, weights, clipped objective and optimizer on a single common patch. Compare costs for a fixed list of trial coefficients before comparing optimized fields.
 2. Start both local solvers from the same dense global field and match AFNI's first few overlapping patch updates in order. Then measure what changes when batching resumes.

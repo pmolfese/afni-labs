@@ -6,6 +6,11 @@ without any GPU dependencies. This package provides a reusable wgpu backend
 and the `afni-register` command. Library users can disable the default `cli`
 feature to drop the file readers and argument parser.
 
+For prealigned images, [GPU SyN](SYN.md) estimates forward and inverse
+fields. The guide includes timings, anatomical overlap and deformation
+checks for both Qwarp and SyN on two templates. The `--syn` option
+requires hardware compute, including when the backend is `auto`.
+
 ## Run from the workspace root
 
 Choose a new output directory outside your checkout. Use two masked T1 images
@@ -23,7 +28,7 @@ out=$(mktemp -d)
     --surface-ras "$SUMA/lh.smoothwm.gii" --surface-ras "$SUMA/rh.smoothwm.gii"
 ```
 
-* Use `--backend cpu` for the serial reference. The default `auto` tries
+* Use `--backend cpu` for the affine and Qwarp serial reference. The default `auto` tries
   hardware and falls back to CPU on initialization failure. Explicit `gpu`
   rejects a software adapter. Errors after initialization are reported.
   The ordered Hermite field needs a 16-byte-per-voxel storage binding.
@@ -204,6 +209,36 @@ each upper patch face. The Rust equivalent is
 calculation. During the sweep, replace only the accepted box and carry
 forward the existing energy outside it. Tests of the GPU scorer use
 fresh C dumps as described in the [replay instructions](QWARP_DIAGNOSTICS.md#replaying-penalized-patches).
+
+### Restarting from AFNI level 2
+
+To compare optimizers on the same input, supply an unpadded three-frame
+**residual pull**, in AFNI DICOM millimeters on the base grid, captured
+after level 2. The CLI requires the separate affine. Use identity for
+an already aligned source. A combined affine and nonlinear warp would
+apply the affine twice. See the [checkpoint experiment](QWARP_DIAGNOSTICS.md#restarting-after-level-2)
+for the AFNI probe, conversion and matched scores.
+
+```sh
+"$bin" "$base" "$out/affine.nii" "$out/resumed" --backend gpu \
+    --apply-affine "$out/id.aff12.1D" --qwarp --hermite --dense-strain \
+    --level2-warp "$out/level2.nii" --newuoa-through 3 --trace-restart
+```
+
+The core method `Registration::qwarp_hermite_resume_with` takes the
+completed level, x-fastest displacement triples in **base voxel units**
+and a local solver. It reconstructs the original schedule before skipping
+completed levels. `GpuRegistration::qwarp_hermite_resume_level2` accepts
+a NEWUOA cutoff and optional `RestartTrace`. A cutoff of 2 starts batched
+diagonal search immediately. A cutoff of 3 runs Powell for the first
+penalized level. The CLI flag `--newuoa` runs Powell to the end.
+
+`--trace-restart` writes `PREFIX.restart.tsv`. The first rows describe
+the first patch's Powell proposals, if any. The remaining rows record
+all commits, including zero updates. Indices start at one within each
+row type. Box origins are zero-based. Coefficients are four XYZ triples
+in base voxels. Only the new stages appear in the trace and in
+`hermite_passes()`. Use `residual_field()` for the complete dense result.
 
 ## Reproduce checks
 

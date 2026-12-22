@@ -29,11 +29,12 @@ fn axpy(a: &mut [f64], k: f64, b: &[f64]) {
 
 // TRSAPP and BIGLAG refine the best of 50 equally spaced angles using
 // the two neighboring values. The latter maximizes absolute magnitude.
-fn rotate(max_abs: bool, f: impl Fn(f64, f64) -> f64) -> (f64, f64) {
+fn rotate(max_abs: bool, initial: f64, f: impl Fn(f64, f64) -> f64) -> (f64, f64) {
     let step = std::f64::consts::TAU / 50.;
     let mut values = [0.; 50];
     let mut best = 0;
-    for i in 0..50 {
+    values[0] = initial;
+    for i in 1..50 {
         let a = i as f64 * step;
         values[i] = f(a.cos(), a.sin());
         let better = if max_abs {
@@ -205,7 +206,9 @@ impl Model {
             let hd = self.hessian(&d);
             let (dg, dhs) = (dot(&d, &g), dot(&hd, &step));
             let cf = 0.5 * (shs - dot(&hd, &d));
-            let (c, s) = rotate(false, |c, s| (sg + cf * c) * c + (dg + dhs * c) * s);
+            let (c, s) = rotate(false, sg + cf, |c, s| {
+                (sg + cf * c) * c + (dg + dhs * c) * s
+            });
             let gain = sg + cf - (sg + cf * c) * c - (dg + dhs * c) * s;
             step = combine(&step, &d, c, s);
             hs = combine(&hs, &hd, c, s);
@@ -256,9 +259,12 @@ impl Model {
             let (b, c) = (dot(&d, &gc), dot(&s, &gc));
             let (u, v) = (0.5 * dot(&d, &gd) - a, dot(&s, &gd));
             let f = |co: f64, si: f64| a + (b + u * co) * co + (c + v * co) * si;
-            let (co, si) = rotate(true, f);
+            // BIGLAG seeds TAUBEG as (cf1 + cf2) + cf4. Evaluating
+            // f(1,0) regroups the sum, which can break a later distance tie.
+            let begin = a + b + u;
+            let (co, si) = rotate(true, begin, f);
             d = combine(&d, &s, co, si);
-            if f(co, si).abs() <= 1.1 * (a + b + u).abs() {
+            if f(co, si).abs() <= 1.1 * begin.abs() {
                 break;
             }
             gd = combine(&gd, &w, co, si);
@@ -377,7 +383,7 @@ impl Model {
             }
             let denom = |c: &Change| alpha * c.beta + c.lag[k].powi(2);
             let old = denom(change);
-            let (co, si) = rotate(true, |co, si| {
+            let (co, si) = rotate(true, old, |co, si| {
                 denom(&self.change(&combine(d, &s, co, si), sq(d)))
             });
             *d = combine(d, &s, co, si);
@@ -735,6 +741,16 @@ impl HermiteGrid {
 mod tests {
     use super::*;
     use crate::qwarp::{Basis, LocalPatch};
+
+    #[test]
+    fn angle_zero_uses_the_supplied_biglag_value() {
+        // At angle zero the grouped polynomial rounds to zero. The
+        // original TAUBEG sum retains the small residual instead.
+        let (a, b, u) = (1., -1., 2.0_f64.powi(-55));
+        assert_eq!(a + (b + u), 0.);
+        let angle = rotate(true, a + b + u, |co, _| if co < 0. { u * 0.5 } else { 0. });
+        assert_eq!(angle, (1., 0.));
+    }
 
     #[test]
     fn matches_afni_coupled_quadratic() -> Result<()> {

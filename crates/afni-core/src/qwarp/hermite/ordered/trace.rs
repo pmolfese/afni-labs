@@ -292,3 +292,128 @@ fn replay_level(prefix: &Path, level: usize) -> Result<()> {
     );
     Ok(())
 }
+
+/// Separate Powell's model arithmetic from the choice of scorer. Feed
+/// each cost stream back through the same optimizer, then change only
+/// the initial 14 scores to quantify the effect on the 15th proposal.
+#[test]
+#[ignore = "requires a level-3 C trace and --trace-restart --newuoa-through 3"]
+fn replay_restart_model() -> Result<()> {
+    let c = fs::read_to_string(std::env::var_os("QWARP_C_FIRST").unwrap()).unwrap();
+    let rust = fs::read_to_string(std::env::var_os("QWARP_RESTART").unwrap()).unwrap();
+    let mut lines = c.lines();
+    let geom: Vec<usize> = lines
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .take(9)
+        .map(|s| s.parse().unwrap())
+        .collect();
+    let patch = LocalPatch {
+        level: 3,
+        lower: geom[3..6].try_into().unwrap(),
+        widths: std::array::from_fn(|a| 1 + geom[6 + a] - geom[3 + a]),
+    };
+    let grid = patch.grid();
+    let mut cref = vec![];
+    for line in lines {
+        let f: Vec<f64> = line
+            .split_whitespace()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        let xyz = std::array::from_fn::<_, 12, _>(|k| {
+            f[2 + 4 * (k % 3) + k / 3] as f32 * grid.radii[k % 3]
+        });
+        cref.push((f[0], f[1], xyz));
+    }
+    let commit = cref.pop().unwrap().2;
+    cref.truncate(cref.len() - 2); // post-search stress probes
+    let mut gpu = vec![];
+    let mut winner = None;
+    for line in rust.lines().skip(1) {
+        let fields: Vec<_> = line.split('\t').collect();
+        let xyz = std::array::from_fn::<f32, 12, _>(|k| fields[k + 11].parse().unwrap());
+        if fields[0] == "commit" {
+            winner = Some(xyz);
+            break;
+        }
+        gpu.push((
+            fields[9].parse::<f64>().unwrap(),
+            fields[10].parse::<f64>().unwrap(),
+            xyz,
+        ));
+    }
+    let distance = |x: &[f32], y: &[f32]| {
+        x.iter()
+            .zip(y)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0., f32::max)
+    };
+    for (label, rows, selected) in [("C", &cref, commit), ("GPU", &gpu, winner.unwrap())] {
+        let mut i = 0;
+        let mut max_diff = 0f32;
+        let result = grid.newuoa(|c| {
+            Ok(c.as_chunks::<12>()
+                .0
+                .iter()
+                .map(|x| {
+                    let (cost, _, expected) = rows[i];
+                    max_diff = max_diff.max(distance(x, &expected));
+                    i += 1;
+                    cost
+                })
+                .collect())
+        })?;
+        println!(
+            "{label} costs, {i} calls, maximum coefficient error {max_diff:e}, commit error {:e}",
+            distance(&result, &selected)
+        );
+        assert_eq!(i, rows.len());
+        assert!(max_diff < 1e-5 && distance(&result, &selected) < 1e-5);
+    }
+    let proposal = |costs: Vec<f64>| {
+        let mut point = [0.; 12];
+        // Stop after inspecting the first dependent evaluation. Later
+        // recorded scores would refer to different parameter vectors.
+        let _ = grid.newuoa(|c| {
+            if c.len() == 14 * 12 {
+                return Ok(costs.clone());
+            }
+            point.copy_from_slice(c);
+            Err(invalid("end of one-step replay"))
+        });
+        point
+    };
+    assert!(cref[..14].iter().zip(&gpu).all(|(a, b)| a.2 == b.2));
+    let adjust = |i: usize| (gpu[i].0 - gpu[0].0) - (cref[i].0 - cref[0].0);
+    for (name, img, pen) in [
+        ("image", true, false),
+        ("strain", false, true),
+        ("both", true, true),
+    ] {
+        let costs = (0..14)
+            .map(|i| {
+                let dp = (gpu[i].1 - gpu[0].1) - (cref[i].1 - cref[0].1);
+                let di = adjust(i) - dp;
+                cref[i].0 + if img { di } else { 0. } + if pen { dp } else { 0. }
+            })
+            .collect();
+        let point = proposal(costs);
+        println!(
+            "swapped {name} differences, trial 15 delta from C {:e}, from GPU {:e}",
+            distance(&point, &cref[14].2),
+            distance(&point, &gpu[14].2)
+        );
+    }
+    for i in 1..14 {
+        let mut scores: Vec<_> = cref.iter().take(14).map(|r| r.0).collect();
+        scores[i] += adjust(i);
+        println!(
+            "trial {} relative error {:e} alone moves trial 15 by {:e}",
+            i + 1,
+            adjust(i),
+            distance(&proposal(scores), &cref[14].2)
+        );
+    }
+    Ok(())
+}

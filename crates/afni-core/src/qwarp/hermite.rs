@@ -730,23 +730,7 @@ impl Registration<'_> {
                 .unwrap_or(patches.len());
             let (patches, tail) = patches.split_at(split);
             if !patches.is_empty() {
-                let solution = local(&warp, &fit, patches)?;
-                if solution.coefficients.len() != patches.len()
-                    || solution.field.len() != fit.weights.len()
-                    || solution.field.iter().flatten().any(|v| !v.is_finite())
-                {
-                    return Err(invalid("invalid dense local solution"));
-                }
-                for (p, c) in patches.iter().zip(solution.coefficients) {
-                    let grid = p.grid();
-                    if !grid.valid(&c) {
-                        return Err(invalid("invalid local coefficients"));
-                    }
-                    if c.iter().any(|&v| v != 0.) {
-                        warp.hermite.push((grid, c.to_vec()));
-                    }
-                }
-                warp.dense = solution.field;
+                Self::solve_local(&mut warp, &fit, patches, local)?;
             }
             if !tail.is_empty() {
                 ordered::cpu_local(self, &mut warp, &fit, tail, |warp, batch| {
@@ -755,6 +739,56 @@ impl Registration<'_> {
             }
         }
         Ok(warp)
+    }
+
+    /// Continue a fit from a completed level. The x-fastest xyz triples
+    /// are residual pull displacements in base voxels, before the affine.
+    /// Rebuild the original schedule before skipping completed levels so
+    /// sweep direction, terminal boxes and strain scaling do not change.
+    pub fn qwarp_hermite_resume_with(
+        &self,
+        affine: Pull,
+        completed: usize,
+        field: Vec<V>,
+        local: impl FnOnce(&Qwarp, &GlobalFit, &[LocalPatch]) -> Result<LocalSolution>,
+    ) -> Result<Qwarp> {
+        let mut warp = self.dense_warp(affine, field)?;
+        let fit = GlobalFit::new(self, affine)?;
+        let patches = ordered::plan(&fit, warp.dims);
+        let next = patches.partition_point(|p| p.level <= completed);
+        if next == patches.len() {
+            return Err(invalid(
+                "no remaining local patches after the supplied level",
+            ));
+        }
+        Self::solve_local(&mut warp, &fit, &patches[next..], local)?;
+        Ok(warp)
+    }
+
+    fn solve_local(
+        warp: &mut Qwarp,
+        fit: &GlobalFit,
+        patches: &[LocalPatch],
+        local: impl FnOnce(&Qwarp, &GlobalFit, &[LocalPatch]) -> Result<LocalSolution>,
+    ) -> Result<()> {
+        let solution = local(warp, fit, patches)?;
+        if solution.coefficients.len() != patches.len()
+            || solution.field.len() != fit.weights.len()
+            || solution.field.iter().flatten().any(|v| !v.is_finite())
+        {
+            return Err(invalid("invalid dense local solution"));
+        }
+        for (p, c) in patches.iter().zip(solution.coefficients) {
+            let grid = p.grid();
+            if !grid.valid(&c) {
+                return Err(invalid("invalid local coefficients"));
+            }
+            if c.iter().any(|&v| v != 0.) {
+                warp.hermite.push((grid, c.to_vec()));
+            }
+        }
+        warp.dense = solution.field;
+        Ok(())
     }
 
     /// CPU reference. Cache each site's prior pull and Jacobian. During a
