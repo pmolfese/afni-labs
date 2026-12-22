@@ -1,0 +1,23 @@
+[package]
+name = "afni-labs-guide"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+afni-io = { path = "../crates/afni-io" }
+afni-core = { path = "../crates/afni-core" }
+
+[[bin]]
+name = "export"
+path = "tools/export.rs"
+
+[[bin]]
+name = "functional-rows"
+path = "tools/functional.rs"
+
+[[bin]]
+name = "starter"
+path = "tools/starter.rs"
+
+[workspace]

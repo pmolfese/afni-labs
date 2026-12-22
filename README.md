@@ -8,6 +8,8 @@ and their dependencies.
 
 [Sumaru](#sumaru) · [afniru](#afniru) · [afni-drive](#afni-drive) · [afni-core](#afni-core) · [afni-io](#afni-io) · [Development](#development)
 
+[Learn neuroimaging in Rust](https://pmolfese.github.io/afni-labs/) through 15 interactive lessons with side-by-side AFNI C and Rust examples. See the [guide sources](website/) for local setup.
+
 ## Sumaru
 
 **Sumaru is an experimental, GPU-accelerated viewer for SUMA-style neuroimaging data.**

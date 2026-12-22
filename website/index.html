@@ -1,0 +1,752 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="An interactive field guide to afni-io and afni-core for AFNI C developers. Compare C and Rust, inspect datasets, and review API names.">
+<title>AFNI Labs · Neuroimaging in Rust</title>
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="style.css?v=deob1">
+<script defer src="data.js?v=teaching3"></script>
+<script defer src="symbols.js?v=teaching3"></script>
+<script defer src="thd.js?v=teaching3"></script>
+<script defer src="cortex.js?v=teaching3"></script>
+<script defer src="processing.js?v=teaching3"></script>
+<script defer src="surface-data.js?v=teaching3"></script>
+<script defer src="cortical-data.js?v=teaching3"></script>
+<script defer src="guide.js?v=teaching3"></script>
+<script defer src="surfaces.js?v=teaching3"></script>
+<script defer src="cortical.js?v=teaching3"></script>
+<script defer src="subjects.js?v=teaching3"></script>
+<script defer src="functional.js?v=teaching3"></script>
+<script defer src="roi.js?v=teaching3"></script>
+<script defer src="icosahedron.js?v=teaching3"></script>
+<script defer src="sampling-code.js?v=teaching3"></script>
+<script defer src="sampling-wasm.js?v=teaching3"></script>
+<script defer src="sampling.js?v=teaching3"></script>
+<script defer src="coordinates.js?v=teaching3"></script>
+<script defer src="obliquity-code.js?v=teaching3"></script>
+<script defer src="nifti-forms.js?v=teaching3"></script>
+<script defer src="deoblique.js?v=teaching3"></script>
+<script defer src="obliquity.js?v=teaching3"></script>
+<script defer src="workflows.js?v=teaching3"></script>
+</head>
+<body>
+<a class="skip" href="#lesson">Skip to lessons</a>
+<header><div class="wrap top">
+<a class="brand" href="#guide"><img src="mark.svg" alt="" width="37" height="37">AFNI Labs</a>
+<nav aria-label="Main"><a href="#guide">Field guide</a><a href="#api">API map</a><a href="#review">Naming decisions</a></nav>
+<button id="searchGo" class="searchGo"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Find a symbol <kbd>⌘ K</kbd></button>
+</div></header>
+<main id="guide">
+<section class="wrap hero">
+<div class="intro">
+<div class="kicker">A field guide for AFNI C developers</div>
+<h1>Neuroimaging<br>in <em>Rust.</em></h1>
+<p>Start with the AFNI calls you know. Open volumes and surface datasets, follow a sub-brick, and compare time series in C and Rust.</p>
+<div class="actions"><a class="primary" href="#lesson">Start the lessons <span>↓</span></a><a href="#thd">Explore THD_* <span>↗</span></a></div>
+</div>
+<figure>
+<div class="plot">
+<div class="plotLabel"><b>LH</b> &nbsp; / &nbsp; Subject A · group t overlay</div>
+<canvas id="brain" tabindex="0" aria-label="Left cortical surface. Drag or use arrow keys to rotate. Click to inspect a node."></canvas>
+<button id="reset" title="Reset view" aria-label="Reset view">↺</button>
+<div id="probe" hidden></div>
+<div id="legend"><span>t</span> 4.0 <i></i> 9.0</div>
+</div>
+<figcaption><div id="views" role="group" aria-label="Surface view"><button aria-pressed="true">Overlay</button><button aria-pressed="false">Anatomy</button><button aria-pressed="false">Mesh</button></div>
+<span class="hint"><svg viewBox="0 0 26 18" width="22" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M16 14c5-.5 9-2 9-5 0-7-24-7-24 0 0 3 4 5 10 5m-4-4 4 4-4 3"/></svg>Drag to rotate</span></figcaption>
+</figure>
+</section>
+<section class="chapter" id="lesson"><div class="wrap">
+<div class="chapterhead"><div class="kicker" id="chapterLabel">Lesson 01 / 15</div>
+<div class="lessonNav" role="group" aria-label="Choose a lesson"><button data-step="0">01 &nbsp;Open a dataset</button><button data-step="1">02 &nbsp;Select bricks</button><button data-step="2">03 &nbsp;FDR curves</button><button data-step="3">04 &nbsp;Time series</button><button data-step="4">05 &nbsp;Correlation</button><button data-step="5">06 &nbsp;t to p</button><button data-step="6">07 &nbsp;Masking</button><button data-step="7">08 &nbsp;Automasking</button><button data-step="8">09 &nbsp;Detrending</button><button data-step="9">10 &nbsp;Surface data</button><button data-step="10">11 &nbsp;Mesh mapping</button><button data-step="11">12 &nbsp;Vertex search</button><button data-step="12">13 &nbsp;MapIcosahedron</button><button data-step="13">14 &nbsp;Coordinates</button><button data-step="14">15 &nbsp;Obliquity</button></div></div>
+<h2 id="lessonTitle">One reader, four formats.</h2>
+<p id="lessonText"></p>
+<div id="icoSwitch" hidden>
+<a id="icoSingle" href="#lesson-13">Map one surface</a>
+<a id="icoPair" href="#lesson-13-pair">Match two surfaces</a>
+<a id="icoSubjects" href="#lesson-13-subjects">Compare subjects</a>
+<a id="icoRoi" href="#lesson-13-roi">Transfer an ROI</a>
+</div>
+<div id="controls">
+<label id="icoDepthGroup" hidden>Linear depth <select id="icoDepth"><option>1</option><option>4</option><option>12</option><option>30</option><option selected>60</option></select></label>
+<label id="icoTargetGroup" hidden>Target ID <input id="icoTarget" type="number" min="0" max="36001" value="31731"></label>
+<label id="icoShapeGroup" hidden>Grid <select id="icoShape"><option value="sphere">Projected sphere</option><option value="flat">Flat faces</option></select></label>
+<label id="icoDisplayGroup" hidden>Cortex <select id="icoDisplay"><option value="0">Thickness</option><option value="4">Parcellation</option><option value="2">Mesh</option><option value="1">Anatomy</option></select></label>
+<label>Dataset <select id="file"></select></label>
+<label id="selectorGroup">Selector <select id="selector"></select></label>
+<label id="rowGroup" hidden>Stored row <input type="range" min="0" max="41" value="28" id="row"><output id="rowValue"></output></label>
+<label id="timeGroup" hidden>Time index <input type="range" min="0" max="39" value="12" id="time"><output id="timeValue"></output></label>
+<label id="dfGroup" hidden>Degrees of freedom <select id="df"><option>10</option><option selected>23</option><option>60</option><option>120</option></select></label>
+<label id="statGroup" hidden>t statistic <input type="range" min="0" max="60" value="25" id="stat"><output id="statValue"></output></label>
+<label id="maskInputGroup" hidden>Image <select id="maskInput"><option value="brain">Teaching brain</option><option value="phantom">Phantom</option></select></label>
+<label id="sliceGroup" hidden>Slice k <input type="range" id="slice" min="0" max="23" value="12"><output id="sliceValue"></output></label>
+<label id="maskRuleGroup" hidden>Rule <select id="maskRule"><option value="range">Inclusive range</option><option value="nonzero">All nonzero</option></select></label>
+<label id="minimumGroup" hidden>Min <input type="range" id="minimum" min="0" max="150" step="10" value="60"><output id="minimumValue"></output></label>
+<label id="maximumGroup" hidden>Max <input type="range" id="maximum" min="0" max="150" step="10" value="150"><output id="maximumValue"></output></label>
+<label id="clipGroup" hidden>Clip fraction <input type="range" id="clip" min="2" max="8" value="5"><output id="clipValue"></output></label>
+<label id="gradualGroup" hidden>Threshold <select id="gradual"><option value="1">Gradual</option><option value="0">Fixed</option></select></label>
+<label id="degreeGroup" hidden>Remove <select id="degree"><option value="0">Mean</option><option value="1" selected>Linear</option><option value="2">Quadratic</option><option value="3">Cubic</option></select></label>
+<label id="driftGroup" hidden>Input <select id="drift"><option value="1">With added drift</option><option value="0">Original signal</option></select></label>
+<label id="domainGroup" hidden>Mesh <select id="domain"><option value="lh">Left cortex · std.60</option><option value="ico">Icosahedron · 42 nodes</option></select></label>
+<label id="measureGroup" hidden>NIML <select id="measure"><option value="thickness">Thickness</option><option value="sulc">Sulcal depth</option><option value="curv">Curvature</option></select></label>
+<label id="corticalSeedGroup" hidden>Vertex <input id="corticalSeed" type="number" min="0" max="36001" value="31731"></label>
+<label id="corticalMethodGroup" hidden>Search <select id="corticalMethod"><option value="rings">Edge rings</option><option value="mm">Edge distance</option></select></label>
+<label id="corticalLimitGroup" hidden><span id="limitName">Rings</span> <input id="corticalLimit" type="range" min="1" max="10" value="4"><output id="limitValue"></output></label>
+<label id="searchStateGroup" hidden>Code for <select id="searchState"><option value="smoothwm">smoothwm</option><option value="inflated">inflated</option></select></label>
+<label id="nodeDataGroup" hidden>Node data <select id="nodeData"></select></label>
+<label id="vertexColGroup" hidden>Column <select id="vertexCol"></select></label>
+<label id="methodGroup" hidden>Search <select id="method"><option value="rings">Edge rings</option><option value="mm">Edge distance</option><option value="xyz">Nearest XYZ</option></select></label>
+<label id="vertexGroup" hidden>Vertex <input id="vertex" type="range" min="0" max="41" value="8"><output id="vertexValue"></output></label>
+<label id="ringsGroup" hidden>Rings <input id="rings" type="range" min="1" max="3" value="1"><output id="ringsValue"></output></label>
+<label id="radiusGroup" hidden>Radius <input id="radius" type="range" min="20" max="100" step="5" value="55"><output id="radiusValue"></output></label>
+<label id="coordXGroup" hidden>X <input id="coordX" type="range" min="-60" max="60" value="35"><output id="coordXValue"></output></label>
+<label id="coordYGroup" hidden>Y <input id="coordY" type="range" min="-60" max="60" value="5"><output id="coordYValue"></output></label>
+<label id="coordZGroup" hidden>Z <input id="coordZ" type="range" min="-60" max="60" value="20"><output id="coordZValue"></output></label>
+<label id="thresholdGroup" hidden>Threshold <input type="range" id="threshold" min="0" max="100" value="25"><output id="thresholdValue"></output></label>
+</div>
+<div id="trace" hidden>
+<div class="traceHead"><strong id="traceTitle"></strong><span id="tracePoint"></span></div>
+<svg viewBox="0 0 960 120" preserveAspectRatio="none" id="plotLines" role="img" aria-label="Time series over 40 time points"></svg>
+<div class="traceTicks"><span>0 s</span><span>20 s</span><span>40 s</span><span>60 s</span><span>78 s</span></div>
+</div>
+<div id="slices" class="experiment" hidden>
+<div class="traceHead"><strong id="maskDims"></strong><span id="maskSummary"></span></div>
+<div class="sliceGrid">
+<figure><div><canvas width="48" height="48" tabindex="0" aria-label="Input slice. Click or use arrow keys to inspect a voxel."></canvas><i></i></div><figcaption>Input</figcaption></figure>
+<figure><div><canvas width="48" height="48" aria-label="Binary mask"></canvas><i></i></div><figcaption>Binary mask</figcaption></figure>
+<figure><div><canvas width="48" height="48" aria-label="Input times mask"></canvas><i></i></div><figcaption>Masked input</figcaption></figure>
+</div>
+<div class="traceHead"><span id="voxel" aria-live="polite"></span><span>Click a voxel or use arrow keys</span></div>
+</div>
+<div id="trend" class="experiment" hidden>
+<div class="traceHead"><strong><b>Input</b> &nbsp; / &nbsp; Fitted trend</strong><span id="trendPoint"></span></div>
+<svg viewBox="0 0 960 108" preserveAspectRatio="none" id="fitPlot" role="img" aria-label="Input time series and fitted trend"></svg>
+<div class="traceHead"><strong><b>Residual</b></strong><span id="residualPoint"></span></div>
+<svg viewBox="0 0 960 108" preserveAspectRatio="none" id="residualPlot" role="img" aria-label="Detrended signal around zero"></svg>
+<div class="traceTicks"><span>0 s</span><span>20 s</span><span>40 s</span><span>60 s</span><span>78 s</span></div>
+</div>
+<section id="corticalLab" class="experiment" hidden>
+<div class="traceHead"><strong id="corticalFile"></strong><span id="corticalReadout"></span></div>
+<div class="meshPair">
+<figure><canvas id="wm" tabindex="0" aria-label="Smoothwm left cortex. Click to pick a vertex or use arrow keys to rotate."></canvas><figcaption id="wmCaption"></figcaption></figure>
+<figure id="inflatedPanel"><canvas id="infl" tabindex="0" aria-label="Inflated left cortex. Click to pick a vertex or use arrow keys to rotate."></canvas><figcaption id="inflCaption"></figcaption></figure>
+<div id="nodeInspector"><h3 id="nodeHeading"></h3><p id="nodeExplanation"></p><p>Pick a point on the cortex. Its vertex ID selects a row in the NIML dataset. Switch measurements to read another file at that same ID.</p></div>
+</div>
+<div class="traceHead" id="corticalTools">
+<span id="scaleKey"><span id="scaleMin"></span> <i></i> <span id="scaleMax"></span></span>
+<span id="patchKey" hidden>Teal · within search</span>
+<label>View <select id="corticalView"><option value="0">Overlay</option><option value="1">Anatomy</option><option value="2">Mesh</option></select></label>
+<label>Zoom <select id="corticalZoom"><option value="1">1×</option><option value="3">3×</option><option value="6">6×</option><option value="12">12×</option></select></label>
+<button id="corticalReset">Reset view ↺</button></div>
+<div id="neighborList" hidden><span>Direct neighbors</span><div id="neighborButtons"></div></div>
+<p id="distanceComparison" hidden></p>
+<div id="corticalHint">Click to select · Drag to rotate · Zoom centers on the seed · A dashed circle marks a hidden vertex</div>
+</section>
+<div id="surfaceLab" class="experiment" hidden>
+<div class="traceHead"><strong id="surfLabel"></strong><button id="resetSurface">Reset view ↺</button></div>
+<div id="mapReadout" class="traceHead" hidden><strong id="sharedValue"></strong><b id="nearestValue"></b></div>
+<div class="meshPair">
+<figure><canvas id="meshA" width="880" height="560" aria-label="Triangular mesh. Drag to rotate or click a vertex."></canvas><figcaption id="captionA"></figcaption></figure>
+<figure id="paired" hidden><canvas id="meshB" width="880" height="560" aria-label="Second state of the same mesh"></canvas><figcaption id="captionB"></figcaption></figure>
+<div id="vertexInspector"><h3 id="vertexHeading"></h3><p id="vertexInfo"></p><div id="vertexGrid" role="group" aria-label="Vertex IDs"></div></div>
+</div>
+<div class="traceHead"><span id="meshLegend"></span><span id="meshHint"></span></div>
+</div>
+<section id="roiLab" hidden>
+<button id="jump141">Jump to the two-step LD 141 functional example ↓</button>
+<div class="experiment">
+<fieldset id="roiTools" disabled class="subjectTools">
+<div role="group" aria-label="Brush tool">
+<button data-tool="draw" aria-pressed="true">Draw</button>
+<button data-tool="erase" aria-pressed="false">Erase</button>
+<button data-tool="rotate" aria-pressed="false">Rotate</button>
+</div>
+<label>Radius <input id="roiRadius" type="range" min="0" max="24" value="14"><output id="roiSize" for="roiRadius">14 rings</output></label>
+<label>Transfer <select id="roiMethod"><option value="nearest">Nearest neighbor</option><option value="bary" disabled>Barycentric</option></select></label>
+<button id="roiUndo">Undo</button><button id="roiClear">Clear</button><button id="roiSample">Load example</button>
+</fieldset>
+<p id="roiHint">Paint on A. Drag the sphere or B to turn all views. Click B to trace a vertex back to A.</p>
+<div id="roiViews">
+<figure><h3>Native A · Teaching cortex</h3>
+<select id="roiShapeA" aria-label="Surface A shape" disabled><option value="wm" selected>Smoothwm</option><option value="inflated">Inflated</option></select>
+<canvas id="roiA" tabindex="0" aria-label="Draw on the native left hemisphere of Subject A. Arrow keys rotate."></canvas>
+<figcaption><span id="roiCountA"></span><button disabled data-file="roi-A.1D">↓ roi-A.1D</button></figcaption></figure>
+<figure><h3>Standard mesh</h3>
+<select id="roiLD" aria-label="Standard mesh linear depth" disabled>
+<option value="60">LD 60</option><option value="120">LD 120</option><option value="141">LD 141</option>
+</select>
+<canvas id="roiStd" tabindex="0" aria-label="ROI on the shared standard sphere. Arrow keys rotate."></canvas>
+<figcaption><span id="roiCountStd"></span><button disabled data-file="roi-std60.1D">↓ roi-std60.1D</button></figcaption></figure>
+<figure><h3>Native B · Colin27</h3>
+<select id="roiShapeB" aria-label="Surface B shape" disabled><option value="wm">Smoothwm</option><option value="inflated" selected>Inflated</option></select>
+<canvas id="roiB" tabindex="0" aria-label="ROI on the native Colin27 left hemisphere. Arrow keys rotate."></canvas>
+<figcaption><span id="roiCountB"></span><button disabled data-file="roi-B.1D">↓ roi-B.1D</button></figcaption></figure>
+</div>
+<div id="roiFooter"><form id="roiNodeForm" class="subjectTools">
+<label>A vertex <input type="number" id="roiNode" min="0" max="151389" required value="77240"></label>
+<button disabled id="roiApply">Apply brush</button><button type="button" id="roiReset">Reset view</button>
+</form><div id="roiTrace" role="status">Loading native meshes and lookups…</div></div>
+<p id="roiWarning" role="status" hidden></p>
+<div id="roiReturn">
+<div class="roiReturnTools">
+<h3>How much comes back to A?</h3>
+<div class="roiReturnControls">
+<select id="roiOverlay" aria-label="Compare on native A">
+<option value="diff">Differences</option><option value="before">Original ROI</option><option value="after">Returned ROI</option>
+</select>
+<button id="roiZoom" aria-pressed="true">Zoom 5×</button>
+</div>
+</div>
+<div id="roiCutoff">
+<label for="roiThreshold">Barycentric threshold</label>
+<input id="roiThreshold" type="range" min="1" max="100" step="1" value="50" aria-valuetext="0.50" disabled>
+<output id="roiCutoffValue" for="roiThreshold">≥ 0.50</output>
+<button id="roiHalf" disabled>Reset to 0.50</button>
+</div>
+<p id="roiWeightStatus" role="status">Loading triangle weights…</p>
+<p id="roiComparison" role="status">Comparing the same drawing at three linear depths…</p>
+<div id="roiCards">
+<template id="roiCard">
+<figure>
+<div class="roiCardHead"><button class="roiChoose"></button><span class="roiTotal"></span></div>
+<div class="roiResult">
+<h4>Nearest neighbor</h4>
+<div class="roiScores"><span><strong class="roiRecovery">—</strong> recovered</span><span><strong class="roiDice">—</strong> Dice</span></div>
+<canvas tabindex="0"></canvas>
+<div class="roiKey"><span><b>0</b> recovered</span><span><b>0</b> missed</span><span><b>0</b> added</span></div>
+<div class="roiExport"><span class="roiPath"></span><button disabled class="roiDownload"></button></div>
+</div>
+</figure>
+</template>
+</div>
+<p id="roiExplanation">All six views show the same region on inflated A. Recovery measures how many original vertices return. Dice also accounts for added vertices.</p>
+</div>
+</div>
+<p><b>What changes with linear depth?</b> LD divides each original icosahedron edge into that many segments. Each grid has 10 × LD² + 2 vertices. A finer grid can preserve a narrow boundary, but the result also depends on where the grid falls relative to both native meshes. These scores measure resampling loss. Anatomical alignment requires a separate check.</p>
+<p><b>Try changing just B to Smoothwm.</b> The orange patch follows the folds. Within each subject, <code>lh.smoothwm.gii</code> and <code>lh.inflated.gii</code> share vertex IDs, so switching shapes keeps the same ROI.</p>
+<p><b>Nearest neighbor</b> copies the label from the triangle corner with the largest weight. <b>Barycentric interpolation</b> combines all three values. Starting with zeros and ones, it carries fractional values through both registered spheres and both passes through the standard grid. Both registrations must use the same atlas and hemisphere.</p>
+<p><b>Try 0.25 and 0.75.</b> A lower threshold can recover more of the original boundary and include extra vertices. A higher threshold can remove those extras and miss some of the original ROI. The threshold only affects the displayed and exported masks. The return calculation always uses the full fractional values at B.</p>
+<section id="func141">
+<h3>Map a dataset onto LD 141</h3>
+<div class="funcModes" role="group" aria-label="LD 141 dataset">
+<a id="funcContinuous" href="#lesson-13-functional">Functional data · weighted</a>
+<a id="funcParcels" href="#lesson-13-parcels">Parcellation · nearest neighbor</a>
+</div>
+<p class="parcelOnly" hidden>Map the fsaverage5 left hemisphere’s Desikan–Killiany parcellation to LD 141. Each target copies the parcel key of the starter vertex with the largest weight. Switch sphere centers below the meshes to see which vertex wins at a boundary.</p>
+<p class="weightedOnly">Subject A’s smoothwm has been sampled onto the fsaverage5 grid in <code>starter.lh.smoothwm.gii</code>. Use that grid’s registration sphere to build the LD 141 cortex. Then apply the same rows to all 12 columns of <code>ISC_lh_theta_neg.niml.dset</code> in one call. Switch columns to see what changes at a single vertex.</p>
+<div id="funcLab">
+<div class="funcBar">
+<div class="parcelOnly parcelTools" hidden><b>lh.aparc</b><span>Desikan–Killiany</span><button id="parcelBoundary">Show a boundary</button></div>
+<label class="funcPicker weightedOnly">Column <select id="funcColumn" disabled></select></label>
+<div class="funcScale weightedOnly"><b id="funcKind">Effect</b> <span id="funcLow"></span><i></i><span id="funcHigh"></span></div>
+<div class="funcTools">
+<label><input type="checkbox" id="funcWire"> Mesh edges</label>
+<button id="funcZoom" aria-pressed="false">Zoom 8×</button>
+<button id="funcReset">Reset view</button>
+</div>
+</div>
+<div class="funcViews">
+<figure><figcaption><b>Starter mesh</b>10,242 vertices</figcaption>
+<canvas id="funcSource" tabindex="0" aria-label="Starter cortex. Select a source vertex or use arrow keys to rotate."></canvas></figure>
+<figure><figcaption><b>LD 141</b>198,812 vertices</figcaption>
+<canvas id="funcTarget" tabindex="0" aria-label="LD 141 cortex. Select a target vertex or use arrow keys to rotate."></canvas></figure>
+</div>
+<div id="funcStatus" role="status">Loading the starter mesh and interpolation rows…</div>
+<div class="fitPanel">
+<div class="fitChoices" role="group" aria-label="Registration sphere center">
+<b>Sphere center</b>
+<button data-center="suma" aria-pressed="true">SUMA fit · default</button>
+<button data-center="extrema" aria-pressed="false">Opposing extrema</button>
+</div>
+<div class="fitPosition">RAS mm <output id="fitVector"></output></div>
+</div>
+<div class="funcReadout">
+<div class="funcSelection">
+<label>LD 141 vertex <input type="number" min="0" max="198811" id="funcID" step="1" value="184302"></label>
+<output id="funcEffect" for="funcID funcColumn" aria-live="polite"></output>
+<span class="weightedOnly" id="funcAlternate"></span>
+<span id="funcVisibility"></span>
+</div>
+<svg id="funcTriangle" viewBox="-8 -10 176 146" role="img" aria-label="Barycentric diagram. The red dot shows the target relative to the three starter vertices.">
+<path d="M80 16L18 107H142Z" fill="#e4edeb" stroke="#799895" stroke-width="2"/>
+<path id="funcRays" stroke="#799895" stroke-dasharray="3 3" fill="none"/>
+<g><circle cx="80" cy="16" r="5"/><circle cx="80" cy="0" r="10"/><text x="80" y="4">A</text></g>
+<g><circle cx="18" cy="107" r="5"/><circle cx="3" cy="119" r="10"/><text x="3" y="123">B</text></g>
+<g><circle cx="142" cy="107" r="5"/><circle cx="157" cy="119" r="10"/><text x="157" y="123">C</text></g>
+<circle id="funcPoint" r="6" fill="#e34c1a" stroke="white" stroke-width="2"/>
+</svg>
+<table id="funcTable" aria-label="Barycentric interpolation of the selected column">
+<thead><tr><th>Starter ID</th><th id="funcValueHead">Effect</th><th id="funcWeightHead">× Weight</th><th id="funcLastHead">Contribution</th></tr></thead>
+<tbody id="funcTerms"></tbody>
+<tfoot class="weightedOnly"><tr><th colspan="2">Sum</th><td id="funcSum"></td><td id="funcResult"></td></tr></tfoot>
+</table>
+</div>
+<div class="parcelOnly parcelCheck" hidden>
+<div class="parcelSummary"><b>C and Rust at this vertex</b><span id="parcelMatch"></span></div>
+<div id="parcelCompare"></div>
+<div class="parcelSummary"><span id="parcelStats"></span><span><span id="parcelStep"></span> <button id="parcelNext">Inspect a label flip →</button></span></div>
+</div>
+<div class="funcDataset weightedOnly">
+<div class="funcDatasetTitle"><b>All 12 values at vertex <span id="funcRowID"></span></b> Select a value to inspect its calculation.</div>
+<div id="funcColumns" role="group" aria-label="Mapped dataset row"></div>
+</div>
+</div>
+<p class="funcInfo parcelOnly" hidden><b>Try the boundary example.</b> At target 184107, two corners are labeled <code>superiortemporal</code>. The remaining corner, <code>bankssts</code>, has the largest individual weight. It supplies the key for this vertex. The same source ID supplies every column, even when the winning key is zero.</p>
+<p class="funcInfo parcelOnly" hidden><b>Inspect a label flip.</b> Step through the eight targets where the fits pick different parcels. Compare the three weights in each card, then switch the center to see the winning corner change. C always shows the local SUMA run.</p>
+<p class="funcInfo weightedOnly"><b>How to read the triangle.</b> At the center, A, B and C each contribute one third of the weight. On the edge opposite A, its weight is zero. Multiply each starter value by its weight and add the three contributions. Only the displayed numbers are rounded.</p>
+<p class="funcInfo weightedOnly"><b>One map, 12 columns.</b> Each effect and its t-statistic use the same three weights. Both surfaces share the selected column’s color scale. The t columns show interpolated values from the input dataset. Computing new t-statistics would require fitting the model again.</p>
+<p class="funcInfo"><b>Why does the center matter?</b> The center sets the origin of each ray through the registration sphere. Both <code>map_surface</code> and <code>map_from_std</code> use SUMA’s fit by default. On this sphere, each coordinate is the median of 500 four-point estimates. The earlier method uses three pairs of opposing extrema. The estimates differ by just 0.000891 mm, enough to tip a close vote. <a href="parcel-weights.md">See the center and precision tests</a>.</p>
+<p class="funcInfo"><b>Reuse this center.</b> Pass <code id="fitOverride"></code> before the sphere path in either example. Both accept GIfTI RAS millimeters. SUMA stores DICOM coordinates, so the C example flips X and Y.</p>
+<p class="funcInfo"><b>Where is <code>SUMA_MorphInfo2M2M</code> in Rust?</b> <code>map_surface</code> and <code>map_surface_with_center</code> return the rows directly. SUMA moves the largest weight to the first slot. Rust keeps triangle order and provides <code>row.nearest_node()</code> for that ID. Import <code>MapRows</code> to map an entire dataset with <code>nearest_dataset_to_std</code> or <code>interpolate_dataset_to_std</code>.</p>
+<div class="subjectTools">
+<label><input id="funcFull" type="checkbox"> Show complete programs</label>
+<a href="examples/functional_141.c">C source</a><a href="examples/functional_141.rs">Rust source</a>
+</div>
+<p id="funcHint">The excerpts assume <code>sphere</code> and <code>starter</code> are loaded and share vertex numbering. In Rust, <code>parcels</code> is the optional atlas path. Both programs use the SUMA fit by default. Choose <b>Opposing extrema</b> above to see the Rust alternative, or pass <code>--extrema</code> in the Rust example. Pass the parcellation after the sphere path to use <code>SUMA_morphDsetToStd(data, rows, 1)</code> in C and <code>rows.nearest_dataset_to_std(data.dataset())?</code> in Rust. Without a parcellation, both programs interpolate all 12 functional columns. The full programs include setup, checks and output.</p>
+<div class="compare">
+<article><div class="codeTitle"><b><i>C</i> AFNI</b><button data-copy="funcC">Copy</button></div><pre><code id="funcC"></code></pre></article>
+<article><div class="codeTitle"><b><i>R</i> Rust</b><button data-copy="funcRs">Copy</button></div><pre><code id="funcRs"></code></pre></article>
+</div>
+<details><summary>Run the LD 141 example</summary>
+<p>From <code>afni-labs/website</code>, set <code>FREESURFER_HOME</code> to your FreeSurfer installation. Convert its fsaverage5 sphere to GIfTI so both readers use the same coordinate convention. Build the C source as <code>functional_141-c</code> with the SUMA libraries. The functional output contains the LD 141 ID, XYZ and all 12 values. The parcel output contains the LD 141 ID, winning starter ID, parcel key, three starter IDs and their weights.</p>
+<pre>cargo build --release --example functional_141
+guide="$PWD"
+reg="$guide/target/fsaverage5.lh.sphere.reg.gii"
+"$FREESURFER_HOME/bin/mris_convert" "$FREESURFER_HOME/subjects/fsaverage5/surf/lh.sphere.reg" "$reg"
+(
+  "$guide/functional_141-c" "$reg" &gt; "$guide/target/dataset-c.1D"
+  "$guide/target/release/examples/functional_141" "$reg" &gt; "$guide/target/dataset-rust.1D"
+)</pre>
+<p>For the parcellation, use AFNI’s <code>FSread_annot</code> with FreeSurfer’s left cortical color table. Run these commands in the same shell.</p>
+<pre>export FREESURFER_HOME
+atlas="$guide/target/fsaverage5.lh.aparc.niml.dset"
+AFNI_NIML_TEXT_DATA=YES FSread_annot -input "$FREESURFER_HOME/subjects/fsaverage5/label/lh.aparc.annot" -FScmap FS_DEFAULT -FScmaprange 1000 1035 -hemi lh -dset "$atlas"
+(
+  "$guide/functional_141-c" "$reg" "$atlas" &gt; "$guide/target/parcels-c.1D"
+  "$guide/target/release/examples/functional_141" "$reg" "$atlas" &gt; "$guide/target/parcels-rust.1D"
+)</pre>
+</details>
+</section>
+<h3 class="roiCodeHeading">ROI round trip in C and Rust</h3>
+<details id="roiRun"><summary>Run this drawing through the C and Rust examples</summary>
+<p>Download <code>roi-A.1D</code> into <code>afni-labs/website</code>. Each line holds a zero-based native A vertex ID. Set <code>N27</code> to the unpacked <code>suma_MNI_N27</code> folder. With the C example built as <code>map_roi-c</code>, compare the returned native A lists for both methods at all three densities. The commands follow the threshold above. Omit <code>--round-trip</code> to stop at native B.</p>
+<pre id="roiCommand"></pre>
+<p>The browser uses Rust lookups for the scores and downloads. Warnings cover nearest-neighbor differences from the local SUMA build. Barycentric values near the threshold can round differently in C and Rust. Run the commands above to check those cases.</p>
+</details>
+</section>
+<section id="subjectLab" hidden>
+<div class="subjectSteps" role="group" aria-label="Compare registration stages">
+<button data-stage="native"><span>1</span>Original meshes<small>Independent vertex IDs</small></button>
+<button data-stage="sphere"><span>2</span>Sphere only<small>LD 60 · before registration</small></button>
+<button data-stage="sphere.reg" aria-pressed="true"><span>3</span>Registered sphere<small>LD 60 · after registration</small></button>
+</div>
+<div class="experiment">
+<div class="subjectTools">
+<label>Shape <select id="subjectShape"><option value="inflated">Inflated</option><option value="wm">Smoothwm</option><option id="showSphere" value="sphere">Sphere</option></select></label>
+<label>Color <select id="subjectColor"><option value="id">Vertex ID</option><option value="depth">Sulcal depth</option><option value="plain">Anatomy</option></select></label>
+<label class="landmark"><input id="subjectLandmark" type="checkbox" checked> Central sulcus</label>
+<button id="subjectReset">Reset ↺</button>
+</div>
+<p id="subjectStatus" role="status">Loading both left hemispheres…</p>
+<div id="subjectPair" class="meshPair">
+<figure><h3>A · Teaching cortex</h3><small>151,390 native vertices</small>
+<canvas id="subjectA" tabindex="0" aria-label="Subject A left hemisphere. Click to select a node or rotate both with arrow keys."></canvas>
+<figcaption id="subjectCaptionA"></figcaption><div class="pairSource" id="subjectRowA"></div></figure>
+<figure><h3>B · Colin27</h3><small>177,828 native vertices</small>
+<canvas id="subjectB" tabindex="0" aria-label="Subject B left hemisphere. Click to select a node or rotate both with arrow keys."></canvas>
+<figcaption id="subjectCaptionB"></figcaption><div class="pairSource" id="subjectRowB"></div></figure>
+</div>
+<div id="subjectLegend"><span id="subjectLow"></span><i></i><span id="subjectHigh"></span></div>
+<div class="subjectTools" id="subjectPick">
+<label>Vertex ID <input id="subjectID" type="number" min="0" max="36001" value="15506"></label>
+<button id="subjectExample">Show landmark · 15506</button>
+<button id="subjectZoom" aria-pressed="false">Zoom 4×</button>
+</div>
+<p class="icoHelp">Click either brain to inspect the same number. Drag to rotate both. A dashed marker is behind the surface.</p>
+</div>
+<div id="subjectScores">
+<div><h3>Sulcal depth correlation</h3><p>Across all 36,002 LD 60 vertices of this pair</p></div>
+<button data-score="sphere">Sphere only <strong id="scoreBefore"></strong></button>
+<button data-score="sphere.reg">Registered <strong id="scoreAfter"></strong></button>
+</div>
+<p id="subjectReading"></p>
+<details id="subjectMethod"><summary>How does a vertex get from the sphere to each brain?</summary>
+<p><b>1 · Register the folds.</b> FreeSurfer maps each hemisphere onto its own sphere and warps that sphere toward an atlas. Switch to Sphere and toggle stages 2 and 3. The yellow strip comes from each person’s own central sulcus annotation.</p>
+<p><b>2 · Find a triangle.</b> MapIcosahedron projects a ray for the same target ID into each subject’s sphere. Each hit gives three native IDs and weights. The standard grid fixes the numbering. The registration determines what anatomy those numbers sample.</p>
+<p><b>3 · Rebuild each cortex.</b> For each brain, weight the three native positions to get one new point. Both outputs keep the same standard triangles. Sulcal depth uses the same weights, while the annotation uses the largest weight. The coordinates and measurements remain specific to each person.</p>
+<p>Adapted from the SUMA teaching slides, pp. 29–34. The second brain is <a href="https://www.mcgill.ca/bic/neuroinformatics/brain-atlases-human">Colin27</a>, an average of 27 scans of one person. This demonstration assumes compatible FreeSurfer registrations. Verify the reference atlas and hemisphere before group analysis.</p>
+</details>
+<p id="subjectRun"></p>
+<pre id="subjectCommand"></pre>
+</section>
+<section class="experiment" id="icoLesson" hidden>
+<div class="traceHead"><strong id="icoCounts"></strong><div><button id="icoBoundary" hidden>Next boundary →</button> <button id="icoZoom" aria-pressed="false">Zoom 4×</button> <button id="icoReset">Reset example ↺</button></div></div>
+<div id="icoPipeline" class="meshPair">
+<figure id="icoGridFigure"><h3>1 · Subdivide</h3><canvas tabindex="0" id="icoGrid" aria-label="Standard grid. Click a target or rotate with arrow keys."></canvas><figcaption id="icoGridCaption"></figcaption></figure>
+<figure id="icoTriangleFigure"><h3>2 · Find the native face</h3><svg id="icoTriangle" role="img" viewBox="0 0 300 225" aria-label="Native sphere.reg triangle with its radial intersection"></svg><figcaption>lh.sphere.reg.gii</figcaption></figure>
+<figure><h3 id="icoWmTitle">3 · Transfer to cortex</h3><canvas tabindex="0" id="icoWm" aria-label="Resampled smoothwm. Click a target or rotate with arrow keys."></canvas><figcaption id="icoWmCaption"></figcaption><div id="pairSourceA" class="pairSource" hidden></div></figure>
+<figure id="icoInflatedFigure" hidden><h3>B · Inflated from LD 141</h3><canvas tabindex="0" id="icoInflated" aria-label="Resampled inflated cortex. Pick a shared vertex or rotate both surfaces with arrow keys."></canvas><figcaption id="icoInflatedCaption"></figcaption><div id="pairSourceB" class="pairSource"></div></figure>
+</div>
+<div id="pairInfo" hidden>
+<div><strong id="pairResult"></strong><span id="pairValue"></span></div>
+<div id="pairNeighbors" role="group" aria-label="Move to an adjacent standard vertex"></div>
+</div>
+<p id="icoHint" class="icoHelp">Click either mesh to pick a target. Drag to rotate. Orange marks the selected point. A dashed circle means it’s hidden.</p>
+<div id="icoInspect">
+<div><h3 id="icoResult"></h3><p id="icoParcel" hidden></p><p id="icoPosition"></p><p id="icoRule"></p></div>
+<table><thead><tr><th>Native ID</th><th>Weight</th><th id="icoColumn">Thickness</th><th id="icoAction">Weighted</th></tr></thead>
+<tbody id="icoRows"></tbody><tfoot><tr><th id="icoFooter">Total</th><td>1.0000</td><td id="icoKey"></td><td id="icoTotal"></td></tr></tfoot></table>
+</div>
+</section>
+<div id="icoExplain" hidden>
+<div id="pairExplanation" hidden>
+<p>Both meshes represent the same left hemisphere. The native smoothwm and LD 141 inflated surfaces have different vertex numbers. Map each through its own <code>sphere.reg</code> to one standard grid. The result has two sets of XYZ coordinates and one shared triangle list.</p>
+<p>The diagrams show the source IDs and weights used for each point. Thickness and parcel colors come from A. Once both outputs have the same standard IDs, the value at A[i] can be displayed at B[i] directly. For different subjects, their registrations must refer to the same atlas and hemisphere.</p>
+<p><b>Run the paired example</b> from <code>afni-labs/website</code>. The programs below print the standard ID followed by each side’s source triangle, weights and mapped XYZ.</p>
+<pre id="pairCommand"></pre>
+</div>
+<div id="icoSingleExplanation">
+<p>Divide each edge of the 20 original faces into <em>LD</em> segments. Project each new vertex radially onto the registered sphere. The triangle it intersects supplies three native IDs and their barycentric weights. Keep the standard triangles when you move those vertices onto smoothwm.</p>
+<p id="icoTransfer"></p>
+<p>The current SUMA search uses a 3D grid to find the three closest sphere nodes. It tests their incident triangles for a ray hit. The older <code>-classic</code> option searches an X slab. Rust indexes triangles directly. In both paths the intersected face supplies the weights.</p>
+<p><b>Try the AFNI command</b> from a scratch copy of <code>sumaru/testing/SUMA</code>. The prefix keeps the output separate from the supplied files.</p>
+<pre id="icoCommand"></pre>
+<p>The Rust example uses <code>afni-io</code> to read the files and <a href="#suma"><code>afni_core::icosahedron</code></a> to build the grid and compute the map. Both examples use the native files directly and print one selected result.</p>
+</div>
+</div>
+<section id="coordLab" hidden aria-label="Voxel coordinate explorer">
+<div class="coordDirection">
+  <div class="coordModes" role="group" aria-label="Coordinate conversion">
+    <button data-space="ijk" aria-pressed="true">IJK → mm</button>
+    <button data-space="dicom" aria-pressed="false">DICOM → IJK</button>
+    <button data-space="ras" aria-pressed="false">RAS → IJK</button>
+    <button data-space="sample" aria-pressed="false">Sample IJK</button>
+  </div>
+  <form id="sampleInputs" hidden>
+    <span>Fractional IJK</span>
+    <label>i <input aria-label="Fractional i" type="number" min="0" step="any" required></label>
+    <label>j <input aria-label="Fractional j" type="number" min="0" step="any" required></label>
+    <label>k <input aria-label="Fractional k" type="number" min="0" step="any" required></label>
+    <button class="primary" type="submit">Sample</button>
+  </form>
+  <span id="coordHint">Change pitch to follow a fixed voxel in world space.</span>
+  <form id="coordLookup" hidden novalidate>
+    <span id="coordUnits">DICOM (mm)</span>
+    <label>X <input type="number" step="any" required></label>
+    <label>Y <input type="number" step="any" required></label>
+    <label>Z <input type="number" step="any" required></label>
+    <button class="primary" type="submit">Move crosshair</button>
+  </form>
+</div>
+<div id="coordResult" role="status" hidden></div>
+<div id="sampleSummary" hidden role="status"></div>
+<div class="coordBar">
+  <div class="coordPitch">
+    <label for="coordAngle">Pitch</label>
+    <input type="range" id="coordAngle" min="-40" max="40" step="1" value="18" disabled>
+    <output id="coordDegrees" for="coordAngle">+18°</output>
+  </div>
+  <div class="coordModes" role="group" aria-label="Pitch presets">
+    <button data-affine="card" aria-pressed="false">Cardinal · 0°</button>
+    <button data-affine="real" aria-pressed="true">Header · 18°</button>
+  </div>
+  <span id="coordDistance"></span>
+  <button id="coordCenter">Center voxel</button><button id="coordReset">Reset</button>
+</div>
+<div class="coordConsole">
+  <div id="coordSlices"></div>
+  <div id="coordStatus" role="status">Loading anatomy…</div>
+  <div class="coordValues">
+    <div><b>IJK <small>voxel indices</small></b><div id="coordInputs"></div></div>
+    <div><b>DICOM <small>mm · +L +P +S</small></b><output id="coordDicom"></output></div>
+    <div><b>RAS <small>mm · +R +A +S</small></b><output id="coordRas"></output></div>
+  </div>
+</div>
+<p class="coordCaption">Masked 3 mm block averages · 64 intensity levels · Interpolated onto a 1 mm teaching grid · Simulated pitch from −40° to +40°. Letters show the nearest anatomical directions. Use arrow keys to step through voxels. <a class="jump" href="#lesson-15">Compare obliquity in AFNI, FSL and NiPy →</a></p>
+<section id="sampleLab" hidden aria-label="Fractional voxel sampling">
+  <div class="sampleHead">
+    <h3>Eight corners, one sample</h3>
+    <div><button id="sampleExample">Tissue boundary</button><button id="sampleHalf">Equal weights</button><button id="sampleCenter">Voxel center</button></div>
+  </div>
+  <p>Slide between voxel centers. Nearest neighbor picks one intensity and jumps at the midpoint. Trilinear interpolation blends all eight intensities as you move.</p>
+  <div id="sampleSliders"></div>
+  <div class="sampleBoard">
+    <div class="sampleZoom">
+      <div id="samplePlanes"></div>
+      <p>Two axial planes, enlarged. Each square shows intensity and trilinear weight. The dot marks the sample’s I and J position on both planes. The gold outline marks the nearest voxel.</p>
+      <div id="sampleBreakdown"></div>
+    </div>
+    <div class="sampleSums">
+      <div class="sampleScores"><div>Nearest neighbor <strong id="sampleNearest"></strong></div><div>Trilinear <strong id="sampleLinear"></strong></div></div>
+      <div class="sampleRow sampleLabels"><span>Voxel [i, j, k]</span><span>Value</span><span>Weight</span><span>Value × w</span></div>
+      <div id="sampleRows"></div>
+      <div class="sampleRow sampleTotal"><span>Sum</span><span></span><span id="sampleWeight"></span><span id="sampleTotal"></span></div>
+      <p>Select any square or row to see its three weight factors. Totals use unrounded weights.</p>
+    </div>
+  </div>
+</section>
+<div id="coordExplain" class="coordExplain">
+  <svg id="coordPlot" viewBox="-164 -164 328 328" role="img" aria-label="Side view of the cardinal and tilted grids with both projected positions">
+    <defs><pattern id="coordGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M0 24V0H24" fill="none" stroke="#778882" stroke-opacity=".45"/>
+    </pattern></defs>
+    <g stroke="#60726e"><rect x="-96" y="-96" width="192" height="192" fill="url(#coordGrid)" stroke-width="2" stroke-dasharray="6 4"/></g>
+    <g id="coordTiltGrid" transform="rotate(18)" stroke="#c8421b"><rect x="-96" y="-96" width="192" height="192" fill="url(#coordGrid)" stroke-width="2"/>
+      <path d="M-96 0h192M0 -96V96" stroke-opacity=".6"/></g>
+    <g text-anchor="middle" fill="#455554" font-size="15" font-weight="600"><text y="-146">S</text><text y="157">I</text><text x="-152" y="5">A</text><text x="152" y="5">P</text></g>
+    <line id="coordShift" stroke="#202523" stroke-width="2"/>
+    <circle id="coordCardDot" r="6" stroke="#536660" fill="#fff" stroke-width="3"/>
+    <circle id="coordRealDot" r="5" stroke="white" fill="#b03715" stroke-width="1.5"/>
+  </svg>
+  <div><h3 id="coordSection">What moves with the tilt?</h3>
+    <p>In the side view, the <b class="coordReal">orange grid</b> pitches around the left–right axis through the center of the <b>dashed cardinal grid</b>. The filled dot marks the selected voxel center at this pitch. The open dot shows that same voxel at 0°.</p>
+    <p id="coordDelta"></p>
+    <p>Compare <b>+20°</b> and <b>−20°</b>. Both have 20° of obliquity. The sign of the pitch tells you which way the grid tilts.</p>
+  </div>
+  <div class="coordMath">
+    <b id="coordMatrixName"></b>
+    <div id="coordMatrix"></div>
+    <div id="coordProduct"></div>
+    <p id="coordEquation">Each row multiplies [i, j, k, 1]. The last column sets the origin. To get RAS, reverse the signs of DICOM X and Y and keep Z.</p>
+  </div>
+</div>
+<h3 id="coordCodeTitle">Read the transform from the header</h3>
+<p id="coordMethod"></p>
+</section>
+<section id="obliqueLab" hidden aria-label="Obliquity across software">
+<div id="obStatus">Loading the sagittal slice…</div>
+<div id="obExperiment" hidden>
+  <div class="obToolbar">
+    <div class="obChoice" role="group" aria-label="Pitch presets">
+      <button data-pitch="0">Cardinal 0°</button>
+      <button data-pitch="18">Apply +18°</button>
+      <button data-pitch="-18">Reverse −18°</button>
+    </div>
+    <label for="obPitch">Pitch <input type="range" id="obPitch" min="-25" max="25" step="1" value="0"><output id="obDeg" for="obPitch"></output></label>
+    <span id="obMagnitude"></span>
+  </div>
+  <div class="obConsole">
+    <div class="obInputs">
+      <label>i <input type="number" min="0" max="192" value="112"></label>
+      <label>j <input type="number" min="0" max="192" value="64"></label>
+      <label>k <input type="number" min="0" max="192" value="108"></label>
+      <button id="obCenter">Grid center</button><button id="obStart">Original voxel</button>
+      <span>Drag any crosshair · RAS+ mm</span>
+    </div>
+    <div class="obViews">
+      <figure>
+        <figcaption>HEAD · cardinal</figcaption>
+        <canvas width="640" height="640" tabindex="0" aria-label="HEAD cardinal sagittal slice. Arrow keys move the crosshair."></canvas>
+        <output></output><small>Original grid</small>
+      </figure>
+      <figure>
+        <figcaption>Full affine · HEAD real / sform</figcaption>
+        <canvas width="640" height="640" tabindex="0" aria-label="Full affine sagittal slice. Arrow keys move the crosshair."></canvas>
+        <output></output><small></small>
+      </figure>
+      <figure>
+        <figcaption>NIfTI · AFNI cardinal</figcaption>
+        <canvas width="640" height="640" tabindex="0" aria-label="Reopened NIfTI cardinal sagittal slice. Arrow keys move the crosshair."></canvas>
+        <output></output><small></small>
+      </figure>
+    </div>
+    <div class="obSteps">
+      <svg viewBox="-66 -66 132 132" aria-label="Sagittal directions of increasing j and k">
+        <path d="M-46 0H46 M0 -46V46" stroke="#94a9a8" stroke-dasharray="3 4"/>
+        <text x="-56" y="5">A</text><text x="56" y="5">P</text><text y="-51">S</text><text y="61">I</text>
+        <g id="obAxes" fill="none" stroke-width="3" stroke-linejoin="round">
+          <path stroke="#68dfcd" d="M0 0H-40 M-32 -5L-40 0L-32 5"/>
+          <path stroke="#f9d06b" d="M0 0V-40 M-5 -32L0 -40L5 -32"/>
+        </g>
+      </svg>
+      <div><b>One voxel step in the full affine</b>
+        <div><strong>+i</strong> 1.000 mm right</div>
+        <div><strong>+j</strong> <span id="obJ"></span></div>
+        <div><strong>+k</strong> <span id="obK"></span></div>
+      </div>
+      <p id="obInsight"></p>
+    </div>
+  </div>
+  <p class="obLegend">Sagittal projections of the same 3 mm averages interpolated onto a 1 mm grid. Dashed lines mark RAS Y = 0 and Z = 0. Each colored grid shows where its transform places the slice. The letters stay fixed in world space. <a href="#lesson-15-deoblique">Compare 3drefit and 3dWarp →</a></p>
+  <p><b>How oblique is this grid?</b> AFNI measures the angle from each voxel axis to its nearest anatomical axis and reports the largest. <span id="obAxisAngles"></span> A single angle leaves out the direction of rotation and the location of voxel zero.</p>
+  <h3>What does each program report?</h3>
+  <p>The AFNI GUI commonly uses the cardinal grid for display. To compare with FSLeyes world coordinates or NiPy’s coordinate map for this file, use AFNI’s <code>THD_dicom_real_xform</code> and convert DICOM to RAS+. Select <b>Compare in RAS+</b> and follow the three shaded rows.</p>
+  <p>AFNI calls this voxel order <b>LPI</b> for the left, posterior and inferior ends where the axes start. NiBabel’s <a href="https://nipy.org/nibabel/coordinate_systems.html"><code>aff2axcodes</code></a> reports <b>RAS</b> for the ends they point toward. These nearest direction labels stay the same throughout the slider’s range.</p>
+  <div class="obToolbar">
+    <div class="obChoice" role="group" aria-label="Coordinate convention">
+      <button id="obNative">As reported</button><button id="obCommon">Compare in RAS+</button>
+    </div>
+    <span id="obPoint"></span>
+  </div>
+  <div class="obTable">
+    <table>
+      <thead><tr><th>Transform</th><th>Convention</th><th>Coordinates in mm</th><th>What determines this point?</th></tr></thead>
+      <tbody>
+        <tr><th>AFNI · HEAD cardinal</th><td></td><td></td><td>Cardinal steps and HEAD origin</td></tr>
+        <tr><th>AFNI · NIfTI cardinal</th><td></td><td></td><td>Cardinal steps and imported origin</td></tr>
+        <tr><th><a href="https://afni.nimh.nih.gov/pub/dist/doc/program_help/3dinfo.html">AFNI · real</a></th><td></td><td></td><td>HEAD real or NIfTI sform by default</td></tr>
+        <tr><th><a href="https://fsl.fmrib.ox.ac.uk/fsl/docs/other/orientation.html">FSLeyes · world</a></th><td></td><td></td><td>NIfTI sform via fslpy</td></tr>
+        <tr><th><a href="https://nipy.org/nipy/api/generated/nipy.io.nifti_ref.html">NiPy · coordmap</a></th><td></td><td></td><td>NIfTI sform → scanner RAS+</td></tr>
+        <tr><th><a href="https://fsl.fmrib.ox.ac.uk/fsl/docs/registration/flirt/faq.html">FLIRT · internal</a></th><td></td><td></td><td>Scaled voxels with an X flip here</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p id="obSigns"></p>
+  <div class="obNotes">
+    <div><h4>Why two cardinal origins?</h4>
+      <p>Our HEAD stores a separate cardinal grid. The pure NIfTI export preserves the full transform. When AFNI reads this NIfTI, it uses the sform origin for the cardinal grid and aligns the steps to anatomical axes. Compare voxel zero in RAS+.</p>
+      <div id="obOrigins"></div>
+    </div>
+    <div><h4>Where does FLIRT fit?</h4>
+      <p>FLIRT uses voxel indices scaled by voxel size. It reverses the first axis when the voxel-to-world determinant is positive. Here the spacing is 1 mm and X becomes <code>192 − i</code>. A FLIRT matrix needs the source and reference geometries to map world points.</p>
+    </div>
+  </div>
+  <details><summary>Cardinal, orthogonal or resampled?</summary>
+    <p><b>Cardinal</b> means each voxel axis follows one anatomical axis. <b>Orthogonal</b> means the voxel axes meet at right angles. This example stays orthogonal as it turns. AFNI’s <code>-aform_orth</code> removes shear and can still include rotation. Translation alone leaves the obliquity angle unchanged.</p>
+    <p>Try <a href="#lesson-14-sample">fractional sampling in Lesson 14</a> to see how a new grid can mix neighboring values.</p>
+  </details>
+  <section id="deobLab" aria-labelledby="deobTitle">
+    <h3 id="deobTitle">Two ways to remove obliquity</h3>
+    <p><a href="https://afni.nimh.nih.gov/pub/dist/doc/program_help/3drefit.html"><b>3drefit -deoblique</b></a> edits the header in place. Every value stays at its original IJK, but its world position can move. <a href="https://afni.nimh.nih.gov/pub/dist/doc/program_help/3dWarp.html"><b>3dWarp -deoblique</b></a> samples the anatomy onto a new cardinal grid in the same physical space.</p>
+    <p>These are AFNI outputs from the saved <b>+18°</b> volume, independent of the pitch slider. Try <b>Hold IJK</b> to follow an array index, then <b>Hold RAS</b> to find the nearest voxel center to the original physical point.</p>
+    <p id="deobStatus" role="status">Loading the two resampled volumes…</p>
+    <div id="deobReady" hidden>
+      <div class="obToolbar">
+        <div class="obChoice" role="group" aria-label="What stays fixed">
+          <button id="deobIndex">Hold IJK</button><button id="deobWorld">Hold RAS</button>
+        </div>
+        <div class="deobMethod">3dWarp
+          <div class="obChoice" role="group" aria-label="3dWarp interpolation">
+            <button id="deobLinear">Linear</button><button id="deobNN">Nearest neighbor</button>
+          </div>
+        </div>
+      </div>
+      <div class="obConsole">
+        <div class="obInputs">
+          <label>i <input type="number" aria-label="Source i" min="0" max="192" required></label>
+          <label>j <input type="number" aria-label="Source j" min="0" max="192" required></label>
+          <label>k <input type="number" aria-label="Source k" min="0" max="192" required></label>
+          <button id="deobCenter">Center</button><button id="deobStart">Off-center</button>
+          <span>Drag the input crosshair · RAS+ mm</span>
+        </div>
+        <div class="obViews">
+          <figure>
+            <figcaption>Input · +18°</figcaption>
+            <small>193 × 193 × 193 · LPI</small>
+            <canvas width="640" height="640" tabindex="0" aria-label="Input sagittal slice. Drag or use arrow keys to move the source voxel."></canvas>
+            <output></output><div></div><small></small>
+          </figure>
+          <figure>
+            <figcaption>3drefit · 0°</figcaption>
+            <small>193 × 193 × 193 · LPI</small>
+            <canvas width="640" height="640" aria-label="Refitted sagittal slice"></canvas>
+            <output></output><div></div><small></small>
+          </figure>
+          <figure>
+            <figcaption>3dWarp · 0°</figcaption>
+            <small>193 × 244 × 244 · RAI</small>
+            <canvas width="640" height="640" aria-label="Warped sagittal slice"></canvas>
+            <output></output><div></div><small></small>
+          </figure>
+        </div>
+      </div>
+      <p class="obLegend">Each outline marks the grid boundary. The colored crosshair marks a stored voxel center. The dashed white ring projects the original point onto each slice. Check RAS X for a change of slice.</p>
+      <div class="obNotes" aria-live="polite">
+        <div><h4 id="deobRefitTitle"></h4><p id="deobRefitNote"></p></div>
+        <div><h4 id="deobWarpTitle"></h4><p id="deobWarpNote"></p></div>
+      </div>
+      <p id="deobFacts"></p>
+      <details>
+        <summary>Inspect these voxels in C and Rust</summary>
+        <p>Run this from the guide folder. <b>3drefit edits its input</b>, so give it a separate copy in a fresh temporary directory. Both 3dWarp runs read the original file.</p>
+        <pre id="deobRun"></pre>
+        <p>The commands track your selection. AFNI performs the resampling once. Both readers then inspect sub-brick zero. In <code>ras</code> mode they invert each output transform and round to the nearest center, with half steps rounded toward the higher index. This lookup is independent of the interpolation used to create the file.</p>
+        <div class="compare">
+          <article><div class="codeTitle"><b><i>C</i> AFNI</b><button data-copy="deobC">Copy</button></div><pre><code id="deobC"></code></pre></article>
+          <article><div class="codeTitle"><b><i>R</i> Rust</b><button data-copy="deobRust">Copy</button></div><pre><code id="deobRust"></code></pre></article>
+        </div>
+        <p>Build the <a href="examples/deoblique.c">C reader</a> against AFNI as <code>deoblique-c</code>. Cargo builds the <a href="examples/deoblique.rs">Rust reader</a>. The <a href="tools/deoblique.py">verification script</a> compares both with NiBabel.</p>
+      </details>
+    </div>
+  </section>
+  <h3>What did the writer put in the file?</h3>
+  <p>Follow the same voxel through four NIfTI headers. The <b>sform</b> stores a full affine. The <b>qform</b> uses a quaternion, voxel sizes, a handedness sign and an origin. Read each code first. A zero code disables that transform.</p>
+  <section class="obForms" aria-label="NIfTI header comparison">
+    <div class="obChoice" role="group" aria-label="NIfTI example">
+      <button data-form="rust">Rust · 18°</button>
+      <button data-form="afni">AFNI · 18°</button>
+      <button data-form="shear">Sheared grid</button>
+      <button data-form="dual">Scanner + MNI</button>
+    </div>
+    <div class="obFormPoint">
+      <b id="obFormIJK"></b>
+      <button id="obFormCenter">Center voxel</button>
+      <button id="obFormStart">Off-center voxel</button>
+    </div>
+    <div class="obPair">
+      <section><b>sform</b> <span id="obScode"></span><output id="obSform"></output><small id="obSorigin"></small></section>
+      <section><b>qform</b> <span id="obQcode"></span><output id="obQform"></output><small id="obQorigin"></small></section>
+    </div>
+    <h4 id="obOutcome" aria-live="polite"></h4>
+    <p id="obSeparation"></p>
+    <small>NiBabel read these matrices from the saved headers. The crosshair selects a voxel. The pitch slider above leaves the files unchanged.</small>
+  </section>
+  <details><summary>Write the HEAD to NIfTI in C and Rust</summary>
+    <p>Run these from the website folder with fresh output filenames. Both programs reopen their output. Compare the qform and sform codes and the three translation components.</p>
+    <div class="compare">
+      <article><div class="codeTitle"><b><i>C</i> AFNI</b><button data-copy="obWriteC">Copy</button></div><pre><code id="obWriteC"></code></pre></article>
+      <article><div class="codeTitle"><b><i>R</i> Rust</b><button data-copy="obWriteRust">Copy</button></div><pre><code id="obWriteRust"></code></pre></article>
+    </div>
+    <p><code>VolumeDataset</code> and <code>VolumeFrameWriter</code> share one header builder. For an unchanged grid with different positive codes, they preserve both references. If the grid changes, the output affine and its space code determine the generated forms. A raw <code>Nifti::write()</code> preserves the header fields you supply.</p>
+    <p>Try the <a href="examples/nifti_forms.c">C example</a> or the <a href="examples/nifti_forms.rs">Rust command-line example</a>. Add <code>--stream</code> or <code>--nifti2</code> to the Rust command to change the writing path or file version.</p>
+    <pre>cargo run --release --example nifti_forms -- fixtures/tilt+orig.HEAD tilt-rust.nii.gz</pre>
+    <p>The <a href="tools/nifti_forms.py">NiBabel check</a> compares both forms and every voxel across 11 cases, two file versions and two writing paths.</p>
+  </details>
+  <h3>Read the HEAD and NIfTI at +18°</h3>
+  <p>Compare the real and cardinal coordinates from the HEAD and its NIfTI export with the slices above.</p>
+  <p id="obFiles"></p>
+  <button class="jump" id="obRestore">Show the file angle (+18°) ↑</button>
+  <details><summary>Read both forms with AFNI, NiBabel, fslpy and NiPy</summary>
+    <pre>3dinfo -aform_real fixtures/tilt.nii.gz
+AFNI_NIFTI_PRIORITY=QFORM 3dinfo -aform_real fixtures/tilt.nii.gz</pre>
+    <p>AFNI prints DICOM matrices. The Python example prints RAS+ positions followed by FLIRT’s scaled coordinates.</p>
+    <pre><code id="obPython"></code></pre>
+    <p>Run from the website folder with fslpy and NiPy installed. See the <a href="tools/obliquity.py">comparison script</a> for the C, Rust and Python checks.</p>
+  </details>
+  <p>The C and Rust programs below use the default sform priority. Both measure obliquity from the full affine and print points in RAS+ for comparison. C asks AFNI for both transforms. Rust reads the HEAD cardinal grid and models AFNI’s NIfTI import for this specific pair by replacing the origin. Other files can have different axis orders, spacing or reference spaces.</p>
+</div>
+</section>
+<div class="compare">
+<article><div class="codeTitle"><b><i>C</i> AFNI</b><button data-copy="c">Copy</button></div><pre><code id="c"></code></pre></article>
+<article><div class="codeTitle"><b><i>R</i> Rust</b><button data-copy="rust">Copy</button></div><pre><code id="rust"></code></pre></article>
+</div>
+<div class="readout">
+<div class="facts" id="facts"></div>
+<div><div id="bricks"></div><div id="detail"></div></div>
+</div>
+<div class="footnote"><p id="note"></p><button id="next"></button></div>
+<details><summary>Run the examples locally</summary>
+<p>From the afni-labs/website directory, run the following command in your AFNI Labs checkout. The browser includes derived data. Commands with fixtures/ paths need your own local input files. See setup below.</p>
+<pre id="command"></pre>
+<a id="rustSource" href="examples/dataset.rs">Rust source ↗</a> &nbsp; <a id="cSource" href="examples/dataset.c">C source ↗</a> &nbsp; <a href="README.md">Setup and data sources ↗</a>
+</details>
+</div></section>
+</main>
+<main class="wrap page" id="api" hidden>
+<div class="kicker">C to Rust reference</div><h2>API map</h2>
+<p id="apiIntro"></p>
+<div class="filter"><input type="search" id="query" aria-label="Search API" placeholder="Try THD_open_dataset, nvox or pearson"><select id="coverage" aria-label="THD coverage"><option value="mapped">Reviewed mappings</option><option value="all">All THD functions</option><option value="source">Source only</option></select><select id="family" aria-label="THD source file"></select><select id="crate" aria-label="Crate"><option value="">Both crates</option><option>afni-io</option><option>afni-core</option></select><select id="module" aria-label="Module"></select></div>
+<div class="apiBar"><div id="modes"><button aria-pressed="true">THD functions</button><button aria-pressed="false">C aliases</button><button aria-pressed="false">Rust API</button><button aria-pressed="false">SUMA surfaces</button></div><output id="count"></output></div>
+<div id="results"></div><button id="more" class="primary">Show more ↓</button>
+</main>
+<main class="wrap page" id="review" hidden>
+<div class="kicker">Design decisions</div><h2>Naming decisions</h2>
+<p>These six names are adopted. Each example shows the current spelling. Add notes or suggest a revision locally, then download the record.</p>
+<div class="apiBar"><output id="progress"></output><button class="primary" id="export">Download notes ↓</button></div>
+<div id="decisions"></div>
+</main>
+<footer><div class="wrap"><a href="#guide">AFNI Labs</a><span>afni-io &nbsp; / &nbsp; afni-core</span><a href="README.md">Sources &amp; setup ↗</a></div></footer>
+</body>
+</html>
