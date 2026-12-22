@@ -1,4 +1,4 @@
-# AFNI Labs · Neuroimaging in Rust
+# AFNI Labs · Neuroimaging with AFNI functions in Rust
 
 [Open the interactive guide](https://pmolfese.github.io/afni-labs/). The website
 uses browser snapshots. The volumes contain only reduced brain data. The

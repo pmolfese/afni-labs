@@ -29,7 +29,7 @@ kbd{margin-left:10px;font:12px var(--mono);border:1px solid var(--line);border-r
 .kicker{font-size:12px;display:flex;align-items:center;gap:12px;letter-spacing:1.35px;color:var(--rust);text-transform:uppercase;font-weight:600}
 .kicker:before{content:"";width:28px;height:2px;background:currentColor}
 h1,h2,h3{font-family:var(--serif);font-weight:400;letter-spacing:-.055em;margin:0}
-h1{font-size:clamp(58px,6.64vw,92px);line-height:.99;margin:24px 0}
+h1{font-size:clamp(46px,5.35vw,72px);line-height:1.03;text-wrap:balance;margin:24px 0}
 em{color:var(--rust)}
 p{font-size:17px;color:var(--muted);line-height:1.58;max-width:710px;margin:12px 0 20px}
 .intro p{font-size:clamp(17px,1.36vw,19px);max-width:440px;width:93%}
@@ -118,7 +118,7 @@ nav{gap:22px}.top{gap:14px}.plot{height:300px}figcaption{margin:12px 0}.kicker{f
 }
 @media(max-width:780px){
 .wrap{width:90%}.top{height:auto;flex-wrap:wrap;padding-top:16px;gap:9px}.brand{font-size:23px}nav{order:3;width:100%;height:45px;justify-content:space-between;gap:8px;font-size:14px}.hero,.compare,.reviewItem{grid-template-columns:1fr}
-.hero{gap:36px;padding:42px 0 30px}.intro p{width:100%;max-width:520px}h1{font-size:clamp(48px,12vw,70px);margin:20px 0}.plot{height:clamp(275px,66vw,400px)}.plotLabel{left:0}#reset{right:0}#legend{right:0}.chapter{padding:30px 0}.chapterhead,.footnote{align-items:start;flex-direction:column;gap:16px}
+.hero{gap:36px;padding:42px 0 30px}.intro p{width:100%;max-width:520px}h1{font-size:min(11.6vw,70px);margin:20px 0}.plot{height:clamp(275px,66vw,400px)}.plotLabel{left:0}#reset{right:0}#legend{right:0}.chapter{padding:30px 0}.chapterhead,.footnote{align-items:start;flex-direction:column;gap:16px}
 .lessonNav{width:100%;align-items:stretch;justify-content:space-between}.lessonNav button{font-size:13px;text-align:left;max-width:105px}
 #controls label{flex-wrap:wrap;max-width:100%}.page{padding:42px 0}.reviewItem{gap:8px}
 #results summary{grid-template-columns:minmax(0,1fr) 20px;gap:6px}#results summary:after{grid-area:1/2/3/3}#results code{font-size:13px}.readout{padding:15px}
