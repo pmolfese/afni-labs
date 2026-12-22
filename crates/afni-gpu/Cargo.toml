@@ -1,0 +1,27 @@
+[package]
+name = "afni-gpu"
+version = "0.1.0"
+edition = "2024"
+repository.workspace = true
+publish = false
+description = "Experimental portable GPU registration for AFNI volumes"
+
+[features]
+default = ["cli"]
+cli = ["dep:afni-io", "dep:clap"]
+
+[[bin]]
+name = "afni-register"
+required-features = ["cli"]
+
+[dependencies]
+afni-core.workspace = true
+afni-io = { workspace = true, optional = true }
+anyhow.workspace = true
+bytemuck = "1"
+clap = { workspace = true, optional = true }
+pollster = "1"
+wgpu = "30"
+
+[lints]
+workspace = true

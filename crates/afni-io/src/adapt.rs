@@ -1213,9 +1213,15 @@ impl VolumeFrameWriter {
                 records.push(record);
             }
             VolumeFrameOutput::Nifti { stage, writer, .. } => {
-                for value in values {
+                // Batch little-endian encoding so plain files and gzip encoders
+                // receive one write per block instead of one per voxel.
+                let mut bytes = [0u8; 16 * 1024];
+                for block in values.chunks(bytes.len() / 4) {
+                    for (dst, value) in bytes.chunks_exact_mut(4).zip(block) {
+                        dst.copy_from_slice(&value.to_le_bytes());
+                    }
                     writer
-                        .write_all(&value.to_le_bytes())
+                        .write_all(&bytes[..block.len() * 4])
                         .map_err(|source| Error::Io {
                             path: stage.0.clone(),
                             source,

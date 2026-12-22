@@ -156,6 +156,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "afni-gpu"
+version = "0.1.0"
+dependencies = [
+ "afni-core",
+ "afni-io",
+ "anyhow",
+ "bytemuck",
+ "clap",
+ "pollster 1.0.1",
+ "wgpu",
+]
+
+[[package]]
 name = "afni-io"
 version = "0.1.0"
 dependencies = [

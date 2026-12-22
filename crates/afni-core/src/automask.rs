@@ -187,9 +187,19 @@ pub fn clip_level(values: &[f64], fraction: f64) -> Result<f64> {
     for (voxel, &value) in values.iter().enumerate() {
         ensure_finite(&format!("clip-level voxel {voxel}"), value)?;
     }
-    let maximum = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    Ok(clip_finite(values, fraction))
+}
+
+// Registration frames have already been validated. Avoid allocating and
+// formatting a diagnostic string for each voxel of each f32 fit image.
+pub(crate) fn clip_finite<T: Copy + Into<f64>>(values: &[T], fraction: f64) -> f64 {
+    let maximum = values
+        .iter()
+        .copied()
+        .map(Into::into)
+        .fold(f64::NEG_INFINITY, f64::max);
     if maximum < 1e-100 {
-        return Ok(0.0);
+        return 0.0;
     }
 
     const HISTOGRAM_MAX: usize = 10_000;
@@ -197,6 +207,7 @@ pub fn clip_level(values: &[f64], fraction: f64) -> Result<f64> {
     let mut histogram = vec![0_usize; HISTOGRAM_MAX + 1];
     let (mut positive, mut sum_squares) = (0_usize, 0.0);
     for &value in values {
+        let value = value.into();
         if value > 0.0 {
             let bin = (scale * value + 0.499).trunc() as usize;
             if bin <= HISTOGRAM_MAX {
@@ -207,7 +218,7 @@ pub fn clip_level(values: &[f64], fraction: f64) -> Result<f64> {
         }
     }
     if positive <= 222 {
-        return Ok(0.0);
+        return 0.0;
     }
 
     let target = (0.65 * positive as f64) as usize;
@@ -235,7 +246,7 @@ pub fn clip_level(values: &[f64], fraction: f64) -> Result<f64> {
             break;
         }
     }
-    Ok((cut as f64 / scale).min(1e38))
+    (cut as f64 / scale).min(1e38)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -400,7 +411,7 @@ pub fn keep_largest_component_6(mask: &mut [bool], dims: [usize; 3]) -> Result<u
     Ok(best.len())
 }
 
-const NEIGHBORS_18: [[isize; 3]; 18] = [
+pub(crate) const NEIGHBORS_18: [[isize; 3]; 18] = [
     [-1, 0, 0],
     [1, 0, 0],
     [0, -1, 0],

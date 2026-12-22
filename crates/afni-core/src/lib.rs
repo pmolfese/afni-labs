@@ -87,6 +87,8 @@
 //! | [`afni_colors`] | AFNI's built-in color scales, exactly | 4 |
 //! | [`suma_colormaps`] | SUMA's standard named color maps, exactly | 4 |
 //! | [`composite`] | Alpha compositing (straight alpha) of underlay and overlay planes | 5 |
+//! | [`registration`] | Same-contrast volume registration and resampling | — |
+//! | [`qwarp`] | Experimental nonlinear refinement with compact cubic and multiscale Hermite patches | — |
 //! | [`registration_cost`] | Eleven 3dAllineate costs, aliases, histograms, local blocks, composites | — |
 //! | [`correlation`] | Pearson, rank correlations, covariance, and slice distances | 9 |
 //! | [`overlay`] | Overlay evaluation: colors, pass mask, diagnostics | 5 |
@@ -190,7 +192,9 @@ pub mod mesh;
 pub mod numeric;
 pub mod overlay;
 pub mod processing;
+pub mod qwarp;
 pub mod reduction;
+pub mod registration;
 pub mod registration_cost;
 pub mod roi;
 pub mod roi_edit;

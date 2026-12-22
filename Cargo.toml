@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/afni-core",
     "crates/afni-io",
+    "crates/afni-gpu",
     "apps/afni-drive",
     "apps/afniru",
     "apps/sumaru",

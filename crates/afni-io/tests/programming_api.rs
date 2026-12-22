@@ -910,3 +910,34 @@ fn frame_writer_streams_afni_and_nifti_and_cleans_up_incomplete_output() {
     }));
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn streaming_float_blocks_preserve_partial_tails_and_frame_order() {
+    let dir = scratch("stream_blocks");
+    let grid = GridSpec::new(
+        [101, 43, 2],
+        [
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 1., 0.],
+            [0., 0., 0., 1.],
+        ],
+    )
+    .unwrap();
+    let a: Vec<_> = (0..grid.voxels())
+        .map(|i| i as f32 * 0.125 - 100.)
+        .collect();
+    let b: Vec<_> = a.iter().copied().rev().collect();
+    for ext in ["nii", "nii.gz"] {
+        let path = dir.join(format!("blocks.{ext}"));
+        let spec = VolumeWriteSpec::new(grid.clone(), 2).unwrap();
+        let mut out = VolumeFrameWriter::create(&path, spec, Default::default()).unwrap();
+        out.write_frame(&a).unwrap();
+        out.write_frame(&b).unwrap();
+        out.finish().unwrap();
+        let mut input = VolumeReader::open(&path).unwrap();
+        assert_eq!(input.frame(0).unwrap(), a);
+        assert_eq!(input.frame(1).unwrap(), b);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

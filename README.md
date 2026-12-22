@@ -1,12 +1,12 @@
 # AFNI Labs
 
-AFNI Labs brings together five Rust packages for working with [AFNI and SUMA](https://afni.nimh.nih.gov/)
+AFNI Labs brings together six Rust packages for working with [AFNI and SUMA](https://afni.nimh.nih.gov/)
 neuroimaging data. Explore cortical surfaces in 3D, browse MRI slices, script a
 viewer session, or use the same file readers and analysis tools in your own code.
-One clone gives you all five packages. Cargo builds just the ones you select
+One clone gives you all six packages. Cargo builds just the ones you select
 and their dependencies.
 
-[Sumaru](#sumaru) · [afniru](#afniru) · [afni-drive](#afni-drive) · [afni-core](#afni-core) · [afni-io](#afni-io) · [Development](#development)
+[Sumaru](#sumaru) · [afniru](#afniru) · [afni-drive](#afni-drive) · [afni-core](#afni-core) · [afni-io](#afni-io) · [afni-gpu](#afni-gpu) · [Development](#development)
 
 [Learn neuroimaging in Rust](https://pmolfese.github.io/afni-labs/) through 15 interactive lessons with side-by-side AFNI C and Rust examples. See the [guide sources](website/) for local setup.
 
@@ -166,6 +166,17 @@ Look for 10,242 nodes and 12 columns. The first two columns are the
 
 [Supported formats and examples](crates/afni-io/README.md) · [AFNI C API crosswalk](crates/afni-io/docs/AFNI_C_API_CROSSWALK.md)
 
+## afni-gpu
+
+[`afni-register`](crates/afni-gpu/README.md) fits same-contrast volumes,
+resamples the source and carries scanner-RAS cortical meshes into the
+base space. The experimental affine and nonlinear solvers live in
+`afni-core`. The `afni-gpu` crate runs their candidate scoring and
+resampling on native wgpu compute devices. Use `--qwarp --hermite` for
+the multiscale fit with strain penalties and GPU surface mapping.
+[Registration measurements](crates/afni-gpu/BENCHMARKS.md) compare both
+nonlinear modes with AFNI.
+
 ## Development
 
 Run commands from the workspace root. The [root manifest](Cargo.toml)
@@ -184,7 +195,7 @@ cargo test-all --locked
 cargo test --workspace --all-features --doc --locked
 ```
 
-The release build puts all four executables in `target/release/`. To install
+The release build puts the executables in `target/release/`. To install
 just one package, use `cargo install --locked --path apps/sumaru`, replacing
 `apps/sumaru` with `apps/afniru` or `apps/afni-drive` as needed.
 
